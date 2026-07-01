@@ -18,6 +18,12 @@ import type {
 import type { Session, Delta, DeltaTransaction } from "@/core/types/sessions";
 import type { EnabledPlugin } from "@/core/types/plugins";
 import { validateActiveMemories } from "@/core/engine/context_builder";
+import {
+  coerceScriptState,
+  pruneUnreachableMessages,
+  pruneDanglingMemories,
+} from "@/core/utils/storyIO";
+import { isEqual } from "lodash";
 
 interface SessionState {
   story: Story | null;
@@ -90,7 +96,34 @@ function scheduleSave(): void {
 async function open(story: Story): Promise<void> {
   const now = Date.now();
   await touchStory(story.id);
-  const activeStory = { ...story, lastPlayedAt: now };
+
+  // Repair referential integrity as the story enters the session — the single
+  // choke point for both DB-loaded and freshly-created stories. Older builds
+  // could leave orphaned message branches (dangling parentId) and memories
+  // pointing at deleted messages; drop both. Also migrate legacy string
+  // scriptState. The healed story is re-persisted by the normal save path.
+  const prunedMessages = pruneUnreachableMessages(
+    story.messages,
+    story.currentLeafId,
+  );
+  const prunedMemories = pruneDanglingMemories(
+    story.memories,
+    prunedMessages.messages,
+  );
+  if (prunedMessages.removed > 0 || prunedMemories.removed > 0) {
+    console.warn(
+      `[session] Repaired story on open: pruned ${prunedMessages.removed} orphaned message(s) and ${prunedMemories.removed} dangling memory/memories.`,
+    );
+  }
+
+  const activeStory = {
+    ...story,
+    messages: prunedMessages.messages,
+    currentLeafId: prunedMessages.currentLeafId,
+    memories: prunedMemories.memories,
+    scriptState: coerceScriptState(story.scriptState),
+    lastPlayedAt: now,
+  };
   libraryStore.syncStory(activeStory);
 
   const session: Session = {
@@ -368,11 +401,47 @@ function eraseLastMessage(): void {
   const story = sessionStore.story;
   if (!story || !story.currentLeafId) return;
 
-  const msg = story.messages.find((m) => m.id === story.currentLeafId);
-  if (!msg) return;
+  const target = story.messages.find((m) => m.id === story.currentLeafId);
+  if (!target) return;
+
+  // Removing a message that still has descendants on other branches (created by
+  // retrying, then erasing back past the branch point) would leave those
+  // descendants with a dangling parentId. Gameplay never notices — it only
+  // walks up from the leaf — but export/import validation rejects the orphan.
+  // So cascade: erase the target and its entire subtree together.
+  const childrenByParent = new Map<string, HistoryMessage[]>();
+  for (const m of story.messages) {
+    if (m.parentId) {
+      const siblings = childrenByParent.get(m.parentId);
+      if (siblings) siblings.push(m);
+      else childrenByParent.set(m.parentId, [m]);
+    }
+  }
+
+  const subtree: HistoryMessage[] = [];
+  const queue: HistoryMessage[] = [target];
+  while (queue.length) {
+    const m = queue.shift()!;
+    subtree.push(m);
+    for (const child of childrenByParent.get(m.id) ?? []) queue.push(child);
+  }
+
+  const removedIds = new Set(subtree.map((m) => m.id));
+  // Memories that summarized any erased message are no longer valid; drop them
+  // in the same transaction so they undo/redo together and can't dangle.
+  const staleMemories = story.memories.filter((mem) =>
+    mem.messageIds.some((id) => removedIds.has(id)),
+  );
 
   sessionStore.beginTransaction("Erase last message");
-  sessionStore.enqueue({ type: "message:remove", message: msg });
+  for (const mem of staleMemories) {
+    sessionStore.enqueue({ type: "memory:remove", memory: unwrap(mem) });
+  }
+  // Deepest-first so the target is removed last and currentLeafId lands on the
+  // target's parent (matching the single-message behavior).
+  for (const m of subtree.reverse()) {
+    sessionStore.enqueue({ type: "message:remove", message: unwrap(m) });
+  }
   sessionStore.commit();
 }
 
@@ -421,15 +490,15 @@ export function editEssentials(newText: string): void {
  * Changes are tracked as deltas and fully undoable.
  * Used for maintaining script-controlled game state that persists across turns.
  */
-export function editScriptState(newText: string): void {
+export function editScriptState(newState: Record<string, unknown>): void {
   const story = sessionStore.story;
-  if (!story || story.scriptState === newText) return;
+  if (!story || isEqual(unwrap(story.scriptState), newState)) return;
 
   sessionStore.beginTransaction("Edit script state");
   sessionStore.enqueue({
     type: "scriptState:edit",
-    prev: story.scriptState,
-    next: newText,
+    prev: unwrap(story.scriptState),
+    next: newState,
   });
   sessionStore.commit();
 }

@@ -20,9 +20,11 @@ const resolvedConfig = createMemo<ResolvedConfig | null>(() => {
     ...(story.override.prompts ?? {}),
   };
 
-  const authorNotes = [scenario?.authorNotes, story.authorNotes]
-    .filter(Boolean)
-    .join("\n\n");
+  // Author's notes come from the story itself, not the parent scenario. A story
+  // created from a scenario already copies the scenario's notes into
+  // `story.authorNotes` at creation, so merging the scenario's in again here
+  // duplicated them (and overrode any per-story edits that removed them).
+  const authorNotes = story.authorNotes;
 
   return {
     providerId: settings.API.providerId,

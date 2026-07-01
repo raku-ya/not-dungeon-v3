@@ -163,8 +163,9 @@ export interface Story {
   description: string;
 
   /**
-   * Story-specific author's notes. Merged with (or replaces,
-   * depending on user preference) the scenario's author notes.
+   * Story-specific author's notes. Seeded from the scenario's notes when the
+   * story is created, but from then on this is the sole source used to build
+   * context — the parent scenario's notes are not re-merged at play time.
    */
   authorNotes: string;
 
@@ -183,12 +184,12 @@ export interface Story {
   essentials: string;
  
   /**
-   * A JSON string (or any string) never sent to the AI.
+   * A JSON-serialisable object never sent to the AI.
    * Used by scripts as persistent hook state across turns.
    * Readable and mutable by hooks — mutations are delta-tracked.
    * Not present on Scenario — this is per-playthrough only.
    */
-  scriptState: string;
+  scriptState: Record<string, unknown>;
 
   /**
    * key value memory that persists. Does not get tracked by deltas,

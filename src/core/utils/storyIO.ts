@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import type { HistoryMessage, Story } from "@/core/types/stories";
+import type { HistoryMessage, Memory, Story } from "@/core/types/stories";
 import { getThumbnailBlob } from "@/services/db";
 import { dataURLToBlob, isZip, slugify, toBytes } from "@/utils";
 
@@ -81,6 +81,76 @@ function migrateStoryManifest(raw: Record<string, unknown>): void {
  * Validates the message tree: every parentId resolves, currentLeafId resolves,
  * and the active branch has no cycles.
  */
+/**
+ * Drops messages that can't reach a root (a null-parent node) by following
+ * `parentId` — i.e. orphaned branches left behind when an ancestor was deleted
+ * but its non-active-branch descendants weren't. These are already unreachable
+ * in gameplay (the active path only ever walks up to a root), but they make a
+ * story fail `validateMessageTree` on import, so we repair rather than reject.
+ */
+export function pruneUnreachableMessages(
+  messages: HistoryMessage[],
+  currentLeafId: string | null,
+): { messages: HistoryMessage[]; currentLeafId: string | null; removed: number } {
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const reachable = new Set<string>();
+
+  for (const start of messages) {
+    if (reachable.has(start.id)) continue;
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur: HistoryMessage | undefined = start;
+    let ok = true;
+    while (cur) {
+      if (reachable.has(cur.id)) break; // ancestor already proven reachable
+      if (seen.has(cur.id)) {
+        ok = false; // cycle — treat the whole chain as unreachable
+        break;
+      }
+      seen.add(cur.id);
+      chain.push(cur.id);
+      if (cur.parentId === null) break; // reached a root
+      const parent = byId.get(cur.parentId);
+      if (!parent) {
+        ok = false; // dangling parent — orphaned branch
+        break;
+      }
+      cur = parent;
+    }
+    if (ok) for (const id of chain) reachable.add(id);
+  }
+
+  if (reachable.size === messages.length) {
+    return { messages, currentLeafId, removed: 0 };
+  }
+
+  const pruned = messages.filter((m) => reachable.has(m.id));
+  return {
+    messages: pruned,
+    currentLeafId:
+      currentLeafId && reachable.has(currentLeafId) ? currentLeafId : null,
+    removed: messages.length - pruned.length,
+  };
+}
+
+/**
+ * Drops memories that reference a message that no longer exists. A memory
+ * summarizes a contiguous run of turns; once any of those turns is gone the
+ * summary can't be trusted (and `validateActiveMemories` already excludes it
+ * from context at runtime), so the whole memory is dropped.
+ */
+export function pruneDanglingMemories(
+  memories: Memory[],
+  messages: HistoryMessage[],
+): { memories: Memory[]; removed: number } {
+  if (memories.length === 0) return { memories, removed: 0 };
+  const ids = new Set(messages.map((m) => m.id));
+  const kept = memories.filter((mem) =>
+    mem.messageIds.every((id) => ids.has(id)),
+  );
+  return { memories: kept, removed: memories.length - kept.length };
+}
+
 function validateMessageTree(
   messages: HistoryMessage[],
   currentLeafId: string | null,
@@ -120,6 +190,28 @@ function validateMessageTree(
   }
 }
 
+/**
+ * Normalizes a story's `scriptState` to an object. It used to be a free-form
+ * string (often serialized JSON); legacy stories and bundles are migrated here:
+ * a JSON string parses to its object, anything else falls back to `{}`.
+ */
+export function coerceScriptState(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // not JSON — fall through to empty state
+    }
+  }
+  return {};
+}
+
 function validateStory(value: unknown): Story {
   if (typeof value !== "object" || value === null) {
     throw new Error('Invalid bundle — "story" must be an object.');
@@ -141,9 +233,8 @@ function validateStory(value: unknown): Story {
   if (typeof s.kvMemory !== "object" || s.kvMemory === null) {
     throw new Error('Story "kvMemory" must be an object.');
   }
-  if (typeof s.scriptState !== "string") {
-    throw new Error('Story "scriptState" must be a string.');
-  }
+  // scriptState migrated from a legacy string to an object; coerce in place.
+  s.scriptState = coerceScriptState(s.scriptState);
   if (typeof s.scripts !== "object" || s.scripts === null) {
     throw new Error('Story "scripts" must be an object.');
   }
@@ -152,6 +243,32 @@ function validateStory(value: unknown): Story {
   }
   if (s.currentLeafId !== null && typeof s.currentLeafId !== "string") {
     throw new Error('Story "currentLeafId" must be a string or null.');
+  }
+
+  // Repair orphaned branches (dangling parentId) left by deleting an ancestor
+  // whose sibling subtrees weren't cleaned up, so an otherwise-valid story from
+  // an older build still imports instead of being rejected.
+  const pruned = pruneUnreachableMessages(
+    s.messages as HistoryMessage[],
+    s.currentLeafId as string | null,
+  );
+  if (pruned.removed > 0) {
+    console.warn(
+      `[import] Pruned ${pruned.removed} unreachable message(s) with dangling parents.`,
+    );
+    s.messages = pruned.messages;
+    s.currentLeafId = pruned.currentLeafId;
+  }
+
+  const prunedMemories = pruneDanglingMemories(
+    s.memories as Memory[],
+    s.messages as HistoryMessage[],
+  );
+  if (prunedMemories.removed > 0) {
+    console.warn(
+      `[import] Pruned ${prunedMemories.removed} memory/memories referencing missing messages.`,
+    );
+    s.memories = prunedMemories.memories;
   }
 
   validateMessageTree(
