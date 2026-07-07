@@ -1,4 +1,4 @@
-import type { HistoryMessage, Memory, ResolvedConfig, StoryCard } from "./stories";
+import type { HistoryMessage, Memory, ResolvedConfig, StoryCard, StoryCardInput } from "./stories";
 import type { ScriptStream } from "@/services/llm/types";
 
 /**
@@ -69,7 +69,7 @@ export interface BaseHookContext {
    * storyCard:add delta inside the current transaction, so it undoes
    * together with the turn.
    */
-  addStoryCard(card: Omit<StoryCard, "id" | "createdAt" | "updatedAt">): void;
+  addStoryCard(card: StoryCardInput): void;
 
   /**
    * Edits an existing story card.
@@ -78,9 +78,7 @@ export interface BaseHookContext {
    */
   editStoryCard(
     id: string,
-    card: Omit<StoryCard, "id" | "createdAt" | "updatedAt"> |
-    ((prev:Omit<StoryCard, "id" | "createdAt" | "updatedAt">) =>
-      Omit<StoryCard, "id" | "createdAt" | "updatedAt">)): void
+    card: StoryCardInput | ((prev: StoryCardInput) => StoryCardInput)): void
 
   /**
    * Deletes an existing story card

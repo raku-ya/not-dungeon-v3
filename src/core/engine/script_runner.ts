@@ -1,5 +1,5 @@
 import type { Scenario } from "@/core/types/scenarios";
-import type { Story, StoryCard } from "@/core/types/stories";
+import type { Story, StoryCard, StoryCardInput } from "@/core/types/stories";
 import type { ScriptBundle } from "@/core/types/stories";
 import type { ResolvedConfig } from "@/core/types/stories";
 import type {
@@ -270,11 +270,11 @@ function makeMemoryProxy(bag: Record<string, unknown>) {
 }
 
 export interface StoryCardOperations {
-  add: Omit<StoryCard, "id" | "createdAt" | "updatedAt">[];
+  add: StoryCardInput[];
   edit: {
     id: string;
     prev: StoryCard;
-    next: Omit<StoryCard, "id" | "createdAt" | "updatedAt">;
+    next: StoryCardInput;
   }[];
   delete: StoryCard[]
 }
@@ -388,8 +388,6 @@ export function createHookContexts(params: {
     }
     return {addMemory, editMemory, removeMemory, memoriesOperations}
   }
-
-  type StoryCardInput = Omit<StoryCard, "id" | "createdAt" | "updatedAt">;
 
   const storyCardOperationsBuilder = (source: {
     memories: readonly Memory[];

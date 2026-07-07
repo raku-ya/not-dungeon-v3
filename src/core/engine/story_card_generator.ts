@@ -118,6 +118,8 @@ export async function generateStoryCard(
       triggers: Array.isArray(parsed.keys) ? parsed.keys : [],
       tags: Array.isArray(parsed.type) ? parsed.type : ["AI-Generated"],
       enabled: true,
+      alwaysActive: false,
+      priority: 0,
     };
   } catch (err) {
     throw new Error(`Failed to parse extracted JSON.\nExtracted Text: ${jsonMatch[0]}`);

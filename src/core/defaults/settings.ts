@@ -57,6 +57,9 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   Game: {
     countInputsAsActions: false,
     preserveTextboxOnFail: true,
+    storyCardTokenBudget: 1024,
+    semanticStoryCards: false,
+    semanticThreshold: 0.5,
   },
 
   Scripts: {

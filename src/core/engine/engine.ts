@@ -8,7 +8,8 @@ import {
   LLMChunk,
   ScriptStream,
 } from "@/services/llm";
-import { buildDefaultContext } from "./context_builder";
+import { buildDefaultContext, resolveTriggerWindow } from "./context_builder";
+import { semanticallyMatchCards } from "./semantic_matching";
 import { ensureTokenizer } from "./tokenizer";
 import {
   mergeScriptBundle,
@@ -86,6 +87,10 @@ const resolveStoryOperations = (operations: StoryCardOperations) => {
     sessionStore.enqueue({
       type: "storyCard:add",
       card: {
+        // Fill selection fields scripts/plugins may have omitted.
+        enabled: true,
+        alwaysActive: false,
+        priority: 0,
         ...card,
         id: crypto.randomUUID(),
         createdAt: Date.now(),
@@ -321,6 +326,32 @@ async function generate(options: {
     activePath = sessionStore.activePath;
     activeMemories = sessionStore.activeMemories;
 
+    // Optional semantic story-card matching (on-device embeddings). Additive to
+    // keyword triggers, computed once and reused for the overflow rebuild below.
+    // Never fatal — on any failure we fall back to keyword-only matching.
+    let semanticMatchIds: Set<string> | undefined;
+    if (settingsStore.settings.Game.semanticStoryCards) {
+      try {
+        const triggerWindow = resolveTriggerWindow(
+          activePath,
+          config.params.contextWindow,
+        );
+        const queryText = triggerWindow.map((m) => m.text).join(" ");
+        semanticMatchIds = await semanticallyMatchCards(
+          story.storyCards,
+          queryText,
+          settingsStore.settings.Game.semanticThreshold,
+        );
+      } catch (err) {
+        onLog?.({
+          level: "warn",
+          args: [
+            `Semantic story-card matching unavailable: ${(err as Error).message}`,
+          ],
+        });
+      }
+    }
+
     let defaultCtx = buildDefaultContext({
       activePath,
       activeMemories,
@@ -328,6 +359,8 @@ async function generate(options: {
       instructions: story.instructions,
       essentials: hookCtxs.input.essentials,
       config,
+      storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
+      semanticMatchIds,
       injectedMessages: hookCtxs.input._injected,
     });
 
@@ -359,9 +392,20 @@ async function generate(options: {
           instructions: story.instructions,
           essentials: hookCtxs.input.essentials,
           config,
+          storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
+          semanticMatchIds,
           injectedMessages: hookCtxs.input._injected,
         });
       }
+    }
+
+    if (defaultCtx.droppedStoryCardCount > 0) {
+      onLog?.({
+        level: "warn",
+        args: [
+          `${defaultCtx.droppedStoryCardCount} matched story card(s) dropped — over the ${settingsStore.settings.Game.storyCardTokenBudget}-token budget.`,
+        ],
+      });
     }
 
     const buildCtx = hookCtxs.buildContext(

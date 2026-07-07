@@ -59,18 +59,27 @@ export function makeDefaultScenario(
   };
 }
 
-export function makeDefaultStoryCard(overrides: Pick<StoryCard, "title"> & Partial<StoryCard>):StoryCard {
+export function makeDefaultStoryCard(
+  overrides: Pick<StoryCard, "title"> & Partial<StoryCard> & { disabled?: boolean },
+): StoryCard {
   const now = Date.now();
+  // A short-lived build used `disabled` instead of `enabled`; accept and convert
+  // it so those cards migrate cleanly.
+  const { disabled: legacyDisabled, ...rest } = overrides;
   return {
     id: crypto.randomUUID(),
     content: "",
     triggers: [],
     tags: [],
-    enabled: false,
     createdAt: now,
     updatedAt: now,
-    ...overrides
-  }
+    ...rest,
+    // After the spread so an explicit `undefined` from a caller still defaults.
+    enabled:
+      rest.enabled ?? (legacyDisabled !== undefined ? !legacyDisabled : true),
+    alwaysActive: rest.alwaysActive ?? false,
+    priority: rest.priority ?? 0,
+  };
 }
 
 export function makeStoryFromScenario(

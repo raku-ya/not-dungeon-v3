@@ -19,23 +19,66 @@ interface EditStoryCardModalProps {
   base?: Scenario | Story;
 }
 const defaultCard = {
-  title: "New Card",
+  title: "",
   content: "",
   tags: [],
   triggers: [],
   enabled: true,
+  alwaysActive: false,
+  priority: 0,
 };
 export function EditStoryCardModal(props: EditStoryCardModalProps) {
   const { onDelete, onDuplicate, onSave, scenario } = useStoryCardsGrid();
   const [openDelete, setOpenDelete] = createSignal(false);
   const [card, setCard] = createStore<
-    | (Pick<StoryCard, "title" | "content" | "tags" | "enabled" | "triggers"> &
+    | (Pick<
+        StoryCard,
+        | "title"
+        | "content"
+        | "tags"
+        | "triggers"
+        | "enabled"
+        | "alwaysActive"
+        | "priority"
+      > &
         Partial<StoryCard>)
     | StoryCard
   >(props.card ? { ...props.card } : structuredClone(defaultCard));
   const [tags, setTags] = createSignal("");
   const [triggers, setTriggers] = createSignal("");
   const [isDisabled, setDisabled] = createSignal(false);
+
+  const commitTriggers = (raw: string) => {
+    const values = raw
+      .split(",")
+      .map((v) => v.trim().toLowerCase())
+      .filter(Boolean);
+    if (values.length === 0) return;
+    setCard("triggers", (prev) => {
+      const next = [...prev];
+      for (const value of values) {
+        if (!next.includes(value)) next.push(value);
+      }
+      return next;
+    });
+    setTriggers("");
+  };
+
+  const commitTags = (raw: string) => {
+    const values = raw
+      .split(",")
+      .map((v) => v.trim().replace(/^#+/, "").trim())
+      .filter(Boolean);
+    if (values.length === 0) return;
+    setCard("tags", (prev) => {
+      const next = [...prev];
+      for (const value of values) {
+        if (!next.includes(value)) next.push(value);
+      }
+      return next;
+    });
+    setTags("");
+  };
 
   createEffect(() => {
     const isOpen = props.open;
@@ -139,11 +182,11 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
     <Modal
       open={props.open}
       onClose={handleClose}
-      class="p-0! flex flex-col bg-base-200 border-2 border-base-100 shadow"
-      size={"md"}
+      class="p-0! flex flex-col max-h-[85vh] w-full max-w-[min(92vw,42rem)] bg-base-200 border-2 border-base-100 shadow"
+      size={"full"}
     >
-      <div class="flex flex-col">
-        <div class="flex items-center justify-between p-4 border-b-2 border-base-100">
+      <div class="flex flex-col min-h-0 flex-1 overflow-hidden">
+        <div class="flex items-center justify-between p-4 border-b-2 border-base-100 shrink-0">
           <div
             class="dropdown dropdown-start"
             onClick={(e) => {
@@ -196,7 +239,7 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
             </Text>
           </button>
         </div>
-        <div class="flex flex-col p-4 gap-4">
+        <div class="flex flex-col p-4 gap-4 overflow-y-auto flex-1 min-h-0">
           <div class="flex flex-col gap-1">
             <Text weight={"semibold"} color={"muted"} variant={"bodySm"}>
               Title
@@ -253,20 +296,10 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === ",") {
                     e.preventDefault();
-                    const value = triggers().trim().toLowerCase();
-                    if (!value) return;
-                    if (!card.triggers.includes(value))
-                      setCard("triggers", card.triggers.length, value);
-                    setTriggers("");
+                    commitTriggers(triggers());
                   }
                 }}
-                onBlur={() => {
-                  const value = triggers().trim().toLowerCase();
-                  if (!value) return;
-                  if (!card.triggers.includes(value))
-                    setCard("triggers", card.triggers.length, value);
-                  setTriggers("");
-                }}
+                onBlur={() => commitTriggers(triggers())}
               />
             </label>
           </div>
@@ -307,26 +340,10 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === ",") {
                     e.preventDefault();
-                    let value = tags().trim();
-                    if (value.startsWith("#")) {
-                      value = value.replace("#", "");
-                    }
-                    if (!value) return;
-                    if (!card.tags.includes(value))
-                      setCard("tags", card.tags.length, value);
-                    setTags("");
+                    commitTags(tags());
                   }
                 }}
-                onBlur={() => {
-                  let value = tags().trim();
-                  if (value.startsWith("#")) {
-                    value = value.replace("#", "");
-                  }
-                  if (!value) return;
-                  if (!card.tags.includes(value))
-                    setCard("tags", card.tags.length, value);
-                  setTags("");
-                }}
+                onBlur={() => commitTags(tags())}
               />
             </label>
           </div>
@@ -351,19 +368,47 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
               </For>
             </div>
           </Show>
-          <div class="flex gap-1">
-            <label class="flex gap-2 md-2">
-              <Text color={"subtle"}>Enable Card</Text>
+          <div class="flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-4">
+              <label class="flex gap-2 items-center">
+                <Text color={"subtle"}>Enabled</Text>
+                <input
+                  class="checkbox checked:checkbox-primary duration-75"
+                  type="checkbox"
+                  disabled={isDisabled()}
+                  checked={card.enabled ?? true}
+                  onChange={({ currentTarget }) =>
+                    setCard("enabled", currentTarget.checked)
+                  }
+                />
+              </label>
+              <Show when={card.enabled ?? true}>
+                <label class="flex gap-2 items-center">
+                  <Text color={"subtle"}>Always Active</Text>
+                  <input
+                    class="checkbox checked:checkbox-primary duration-75"
+                    type="checkbox"
+                    disabled={isDisabled()}
+                    checked={card.alwaysActive ?? false}
+                    onChange={({ currentTarget }) =>
+                      setCard("alwaysActive", currentTarget.checked)
+                    }
+                  />
+                </label>
+              </Show>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <Text color={"subtle"}>Priority</Text>
               <input
-                class="checkbox checked:checkbox-primary duration-75"
-                type="checkbox"
+                type="number"
+                class="input input-sm w-24"
                 disabled={isDisabled()}
-                checked={card.enabled}
-                onChange={({ currentTarget }) =>
-                  setCard("enabled", currentTarget.checked)
+                value={card.priority ?? 0}
+                onInput={({ currentTarget }) =>
+                  setCard("priority", Number(currentTarget.value) || 0)
                 }
               />
-            </label>
+            </div>
           </div>
         </div>
       </div>

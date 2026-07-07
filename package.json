@@ -27,6 +27,7 @@
     "@codemirror/lint": "^6.9.5",
     "@codemirror/state": "^6.6.0",
     "@codemirror/view": "^6.40.0",
+    "@huggingface/transformers": "^4.2.0",
     "@lezer/highlight": "^1.2.3",
     "@mistralai/mistralai": "^2.2.1",
     "@openrouter/sdk": "^0.12.20",

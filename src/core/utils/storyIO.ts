@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import type { HistoryMessage, Memory, Story } from "@/core/types/stories";
+import type { HistoryMessage, Memory, Story, StoryCard } from "@/core/types/stories";
 import { getThumbnailBlob } from "@/services/db";
 import { dataURLToBlob, isZip, slugify, toBytes } from "@/utils";
 
@@ -195,6 +195,25 @@ function validateMessageTree(
  * string (often serialized JSON); legacy stories and bundles are migrated here:
  * a JSON string parses to its object, anything else falls back to `{}`.
  */
+/**
+ * Migrates a story card to the current shape: fills the newer selection fields
+ * (`alwaysActive`/`priority`) with defaults and converts the short-lived
+ * `disabled` flag back to `enabled`. Preserves `id`/timestamps so references
+ * stay intact.
+ */
+export function normalizeStoryCard(raw: StoryCard): StoryCard {
+  const { disabled, ...rest } = raw as StoryCard & {
+    disabled?: boolean;
+    enabled?: boolean;
+  };
+  return {
+    ...rest,
+    enabled: rest.enabled ?? (disabled !== undefined ? !disabled : true),
+    alwaysActive: rest.alwaysActive ?? false,
+    priority: rest.priority ?? 0,
+  };
+}
+
 export function coerceScriptState(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;

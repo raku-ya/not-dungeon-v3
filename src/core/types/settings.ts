@@ -13,6 +13,20 @@ export interface UISettings {
 export interface GameSettings {
   countInputsAsActions: boolean;
   preserveTextboxOnFail: boolean;
+  /**
+   * Max tokens of matched story-card content injected into a request. Cards are
+   * filled by priority until this budget is reached; the rest are dropped for
+   * that turn. 0 (or less) means unlimited.
+   */
+  storyCardTokenBudget: number;
+  /**
+   * When true, story cards are also matched by on-device semantic similarity
+   * (embeddings) in addition to keyword triggers. Requires a one-time model
+   * download on first use. Off by default.
+   */
+  semanticStoryCards: boolean;
+  /** Cosine-similarity threshold [0..1] for a semantic story-card match. */
+  semanticThreshold: number;
 }
 
 export interface ScriptSettings {

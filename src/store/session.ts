@@ -22,6 +22,7 @@ import {
   coerceScriptState,
   pruneUnreachableMessages,
   pruneDanglingMemories,
+  normalizeStoryCard,
 } from "@/core/utils/storyIO";
 import { isEqual } from "lodash";
 
@@ -121,6 +122,7 @@ async function open(story: Story): Promise<void> {
     messages: prunedMessages.messages,
     currentLeafId: prunedMessages.currentLeafId,
     memories: prunedMemories.memories,
+    storyCards: story.storyCards.map(normalizeStoryCard),
     scriptState: coerceScriptState(story.scriptState),
     lastPlayedAt: now,
   };

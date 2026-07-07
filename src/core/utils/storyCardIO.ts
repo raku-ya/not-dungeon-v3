@@ -7,6 +7,10 @@ interface StoryCardJSON {
   keys: string[] | string;
   type: string[] | string;
   enabled?: boolean;
+  alwaysActive?: boolean;
+  priority?: number;
+  /** Legacy field from a short-lived build — converted to `enabled` on import. */
+  disabled?: boolean;
 }
 
 function splitIfString(value: string[] | string): string[] {
@@ -53,15 +57,18 @@ export function importStoryCards(json: string): StoryCard[] {
     ) {
       throw new Error(`${prefix}: "type" must be a string or array of strings.`);
     }
-    if (obj.enabled !== undefined && typeof obj.enabled !== "boolean") {
-      throw new Error(`${prefix}: "enabled" must be a boolean if provided.`);
-    }
+    // `enabled` is read if present; the short-lived `disabled` field is
+    // converted by makeDefaultStoryCard when `enabled` is absent.
     return makeDefaultStoryCard({
       title: (obj.title as string).trim(),
       content: obj.value as string,
       triggers: splitIfString(obj.keys as string[] | string),
       tags: splitIfString(obj.type as string[] | string),
-      enabled: obj.enabled ?? true,
+      enabled: typeof obj.enabled === "boolean" ? obj.enabled : undefined,
+      disabled: typeof obj.disabled === "boolean" ? obj.disabled : undefined,
+      alwaysActive:
+        typeof obj.alwaysActive === "boolean" ? obj.alwaysActive : undefined,
+      priority: typeof obj.priority === "number" ? obj.priority : undefined,
     });
   });
 }
@@ -77,6 +84,8 @@ export function exportStoryCards(cards: StoryCard[]): File {
     keys: card.triggers,
     type: card.tags,
     enabled: card.enabled,
+    alwaysActive: card.alwaysActive,
+    priority: card.priority,
   }));
   const json = JSON.stringify(data, null, 2);
   return new File([json], "story-cards.json", { type: "application/json" });

@@ -135,10 +135,32 @@ export interface StoryCard {
    * e.g. "character", "location", "lore", "rule"
    */
   tags: string[];
+  /** When false the card never triggers — a user-controlled off switch. */
   enabled: boolean;
+  /**
+   * When true (and enabled) the card is always injected, regardless of triggers.
+   * When false the card is injected only when a trigger matches recent context.
+   */
+  alwaysActive: boolean;
+  /**
+   * Higher-priority cards are injected first and survive the token budget when
+   * many cards match at once. Defaults to 0.
+   */
+  priority: number;
   createdAt: number;
   updatedAt: number;
 }
+
+/**
+ * The shape used to create or edit a story card (from the UI, scripts, or the
+ * generator) — everything the engine assigns is omitted, and the newer
+ * selection fields are optional so callers can rely on defaults.
+ */
+export type StoryCardInput = Omit<
+  StoryCard,
+  "id" | "createdAt" | "updatedAt" | "enabled" | "alwaysActive" | "priority"
+> &
+  Partial<Pick<StoryCard, "enabled" | "alwaysActive" | "priority">>;
 
 /**
  * A Story is a single playthrough of a scenario.

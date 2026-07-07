@@ -12,6 +12,13 @@ export interface ContextBuilderInput {
   instructions: string;
   essentials: string;
   config: ResolvedConfig;
+  /** Max tokens of story-card content to inject. 0 (or less) means unlimited. */
+  storyCardBudget: number;
+  /**
+   * Ids of cards matched by semantic similarity this turn (from the embedding
+   * matcher). Unioned with keyword trigger matches. Omit to disable.
+   */
+  semanticMatchIds?: Set<string>;
   /**
    * System-role messages produced by an input hook's `ctx.inject(...)`.
    * Inserted directly after the default system message and counted in
@@ -24,8 +31,10 @@ export interface ContextBuilderOutput {
   messages: ContextMessage[];
   /** Token count (model tokenizer). Used by the buildContext hook. */
   estimatedTokens: number;
-  /** Story cards whose triggers matched the recent context. */
+  /** Story cards actually injected this turn (post budget), highest priority first. */
   activeStoryCards: StoryCard[];
+  /** Matched story cards dropped because they didn't fit the token budget. */
+  droppedStoryCardCount: number;
   hasOverflow: boolean;
   truncatedMessageCount: number;
 }
@@ -82,79 +91,98 @@ export function resolveTriggerWindow(
 }
 
 /**
- * Truncates messages to fit within context limits, preserving system message
- * and recent turns while removing oldest non-critical history.
- *
- * Strategy:
- * 1. Always keep system message (index 0)
- * 2. Remove oldest user/assistant messages until fit
- * 3. Keep the most recent N messages for narrative continuity
+ * Keeps the most recent history messages that fit within `targetTokens`, always
+ * keeping the last message. The preamble (system prompt, injected messages, and
+ * the story-card block) is budgeted separately by the caller and never dropped
+ * here — recent turns are what get shed under context pressure.
  */
-export function truncateToFit(
-  messages: ContextMessage[],
+function keepRecentHistory(
+  history: ContextMessage[],
   targetTokens: number,
-): { truncated: ContextMessage[]; removedCount: number } {
-  if (messages.length <= 1) return { truncated: messages, removedCount: 0 };
+): { kept: ContextMessage[]; removedCount: number } {
+  if (history.length === 0) return { kept: history, removedCount: 0 };
 
-  // Preserve the leading run of system messages — the default system prompt
-  // plus any hook-injected system messages. These are high-priority header
-  // context and must never be dropped to make room for history.
-  let headerEnd = 0;
-  while (headerEnd < messages.length && messages[headerEnd].role === "system") {
-    headerEnd++;
-  }
-  if (headerEnd === 0) headerEnd = 1;
-
-  const header = messages.slice(0, headerEnd);
-  const historyMsgs = messages.slice(headerEnd);
-
-  let currentTokens = header.reduce(
-    (sum, msg) => sum + countTokens(msg.text),
-    0,
-  );
-  let removedCount = 0;
-
-  const keptHistory: ContextMessage[] = [];
-
-  for (let i = historyMsgs.length - 1; i >= 0; i--) {
-    const msg = historyMsgs[i];
-    const msgTokens = countTokens(msg.text);
-
-    if (
-      i === historyMsgs.length - 1 ||
-      currentTokens + msgTokens <= targetTokens
-    ) {
-      keptHistory.unshift(msg);
-      currentTokens += msgTokens;
+  let used = 0;
+  const kept: ContextMessage[] = [];
+  for (let i = history.length - 1; i >= 0; i--) {
+    const cost = countTokens(history[i].text);
+    if (i === history.length - 1 || used + cost <= targetTokens) {
+      kept.unshift(history[i]);
+      used += cost;
     } else {
-      removedCount += i + 1;
-      break;
+      return { kept, removedCount: i + 1 };
     }
   }
-
-  return {
-    truncated: [...header, ...keptHistory],
-    removedCount,
-  };
+  return { kept, removedCount: 0 };
 }
 
-function resolveActiveStoryCards(
+// Unicode-aware word boundaries: a trigger must not be flanked by another
+// letter, number, or underscore, so "art" no longer matches inside "start".
+const BOUNDARY_BEFORE = "(?<![\\p{L}\\p{N}_])";
+const BOUNDARY_AFTER = "(?![\\p{L}\\p{N}_])";
+
+/** True if `trigger` occurs in `text` as a whole word/phrase (case-insensitive). */
+function triggerMatches(text: string, trigger: string): boolean {
+  const t = trigger.trim();
+  if (!t) return false;
+  const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    return new RegExp(`${BOUNDARY_BEFORE}${escaped}${BOUNDARY_AFTER}`, "iu").test(
+      text,
+    );
+  } catch {
+    // Extremely defensive — should never throw since the trigger is escaped.
+    return text.toLowerCase().includes(t.toLowerCase());
+  }
+}
+
+/** The text a single card contributes to the injected story-card block. */
+function renderStoryCard(card: StoryCard): string {
+  return `[${card.title}]\n${card.content}`;
+}
+
+interface StoryCardSelection {
+  included: StoryCard[];
+  /** Matched-but-omitted cards that didn't fit the token budget this turn. */
+  dropped: number;
+}
+
+/**
+ * Chooses which story cards to inject this turn: skip disabled cards, keep
+ * always-active ones and any whose trigger matches the recent window, sort by
+ * priority (then recency), and fill up to `tokenBudget` (<= 0 means unlimited).
+ */
+function selectStoryCards(
   storyCards: StoryCard[],
   triggerWindow: HistoryMessage[],
-): StoryCard[] {
-  const enabled = storyCards.filter((c) => c.enabled);
-  if (enabled.length === 0) return [];
+  tokenBudget: number,
+  semanticMatchIds?: Set<string>,
+): StoryCardSelection {
+  const recentText = triggerWindow.map((m) => m.text).join(" ");
 
-  const recentText = triggerWindow
-    .map((m) => m.text)
-    .join(" ")
-    .toLowerCase();
+  const matched = storyCards.filter((card) => {
+    if (!card.enabled) return false;
+    if (card.alwaysActive) return true;
+    if (card.triggers.some((t) => triggerMatches(recentText, t))) return true;
+    return semanticMatchIds?.has(card.id) ?? false;
+  });
 
-  return enabled.filter(
-    (card) =>
-      card.triggers.length === 0 ||
-      card.triggers.some((t) => recentText.includes(t.toLowerCase())),
+  matched.sort(
+    (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.updatedAt - a.updatedAt,
   );
+
+  if (tokenBudget <= 0) return { included: matched, dropped: 0 };
+
+  const included: StoryCard[] = [];
+  let used = 0;
+  for (const card of matched) {
+    const cost = countTokens(renderStoryCard(card));
+    // Skip (don't stop) — a smaller lower-priority card may still fit the budget.
+    if (used + cost > tokenBudget) continue;
+    included.push(card);
+    used += cost;
+  }
+  return { included, dropped: matched.length - included.length };
 }
 
 /**
@@ -246,6 +274,7 @@ export function buildDefaultContext(
     config,
     instructions,
     essentials,
+    storyCardBudget,
   } = input;
   const injectedMessages = input.injectedMessages ?? [];
 
@@ -254,7 +283,13 @@ export function buildDefaultContext(
     activePath,
     config.params.contextWindow,
   );
-  const activeStoryCards = resolveActiveStoryCards(storyCards, triggerWindow);
+  const { included: activeStoryCards, dropped: droppedStoryCardCount } =
+    selectStoryCards(
+      storyCards,
+      triggerWindow,
+      storyCardBudget,
+      input.semanticMatchIds,
+    );
 
   const systemParts: string[] = [config.prompts.defaultSystemPrompt];
 
@@ -271,12 +306,8 @@ export function buildDefaultContext(
     systemParts.push(`[Active Memories]\n${memoryContent}`);
   }
 
-  if (activeStoryCards.length > 0) {
-    const cardBlock = activeStoryCards
-      .map((c) => `[${c.title}]\n[${c.tags.join(",")}]\n${c.content}`)
-      .join("\n\n");
-    systemParts.push(`[Relevant Story Cards]\n${cardBlock}`);
-  }
+  // Story cards are no longer folded into the system message — they go in a
+  // dedicated block placed right after the system/injected preamble (below).
 
   systemParts.push(
     `[Formatting Rules]\nCRITICAL: You are the narrator. You must describe the world and the consequences of the player's actions. Write in the second person ("You"). DO NOT write dialogue or actions for the player. Stop generating immediately after describing the environment's reaction.`,
@@ -298,12 +329,31 @@ export function buildDefaultContext(
   });
 
   const systemMsg = systemParts.join("\n\n");
-  // Count the system prompt + injected messages once and reuse it across the
-  // pre-/post-kicker and truncation estimates. The system prompt concatenates
-  // instructions, essentials, memories, and story cards, so it's the largest
-  // single string here — counting it more than once is the main waste.
-  const headerTokens = countTokens(systemMsg) + sumTokens(injectedMessages);
-  const currentEstimate = headerTokens + sumTokens(historyMessages);
+
+  // The story-card block: a dedicated user-role message (reference material for
+  // the narrator), placed right after the system/injected preamble and before
+  // the story history.
+  const storyCardsMessage: ContextMessage | null =
+    activeStoryCards.length > 0
+      ? {
+          id: null,
+          role: "user",
+          text: `[Relevant Story Cards]\n${activeStoryCards
+            .map(renderStoryCard)
+            .join("\n\n")}`,
+        }
+      : null;
+
+  // Preamble = everything that precedes the history and is never truncated
+  // away: the system message, hook-injected messages, and the story-card block.
+  const preamble: ContextMessage[] = [
+    { id: null, role: "system", text: systemMsg },
+    ...injectedMessages,
+    ...(storyCardsMessage ? [storyCardsMessage] : []),
+  ];
+  // Counted once and reused across the pre-/post-kicker and truncation estimates.
+  const preambleTokens = sumTokens(preamble);
+  const currentEstimate = preambleTokens + sumTokens(historyMessages);
 
   const availableForKicker =
     config.params.contextWindow - currentEstimate - 1000;
@@ -334,15 +384,8 @@ export function buildDefaultContext(
     });
   }
 
-  let messages: ContextMessage[] = [
-    { id: null, role: "system", text: systemMsg },
-    ...injectedMessages,
-    ...historyMessages,
-  ];
-
-  // Only the history changed (the kicker mutated its last message); the header
-  // count is unchanged, so reuse it rather than re-counting the system prompt.
-  let estimatedTokens = headerTokens + sumTokens(historyMessages);
+  let history = historyMessages;
+  let estimatedTokens = preambleTokens + sumTokens(history);
 
   const fitResult = validateContextFit(
     estimatedTokens,
@@ -352,18 +395,21 @@ export function buildDefaultContext(
   let truncatedMessageCount = 0;
 
   if (!fitResult.fits) {
-    const targetTokens = config.params.contextWindow - 1000;
-    const { truncated, removedCount } = truncateToFit(messages, targetTokens);
-    messages = truncated;
+    // Keep the preamble whole; shed the oldest history to fit the remainder.
+    const historyTarget = config.params.contextWindow - 1000 - preambleTokens;
+    const { kept, removedCount } = keepRecentHistory(history, historyTarget);
+    history = kept;
     truncatedMessageCount = removedCount;
-
-    estimatedTokens = sumTokens(messages);
+    estimatedTokens = preambleTokens + sumTokens(history);
   }
+
+  const messages: ContextMessage[] = [...preamble, ...history];
 
   return {
     messages,
     estimatedTokens,
     activeStoryCards,
+    droppedStoryCardCount,
     hasOverflow: !fitResult.fits,
     truncatedMessageCount,
   };

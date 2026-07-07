@@ -30,6 +30,8 @@ interface BaseHookContext {
       triggers: string[];
       tags: string[];
       enabled: boolean;
+      alwaysActive: boolean;
+      priority: number;
       createdAt: number;
       updatedAt: number;
     }[];
@@ -50,7 +52,9 @@ interface BaseHookContext {
     content: string;
     triggers: string[];
     tags: string[];
-    enabled: boolean;
+    enabled?: boolean;
+    alwaysActive?: boolean;
+    priority?: number;
   }): void;
   editStoryCard(
     id: string,
@@ -59,20 +63,26 @@ interface BaseHookContext {
       content: string;
       triggers: string[];
       tags: string[];
-      enabled: boolean;
+      enabled?: boolean;
+      alwaysActive?: boolean;
+      priority?: number;
     } |
     ((prev: {
       title: string;
       content: string;
       triggers: string[];
       tags: string[];
-      enabled: boolean;
+      enabled?: boolean;
+      alwaysActive?: boolean;
+      priority?: number;
     }) => {
       title: string;
       content: string;
       triggers: string[];
       tags: string[];
-      enabled: boolean;
+      enabled?: boolean;
+      alwaysActive?: boolean;
+      priority?: number;
     })
   ): void;
   removeStoryCard(id: string): void;
@@ -147,6 +157,8 @@ interface BuildContextHookContext extends BaseHookContext {
     triggers: string[];
     tags: string[];
     enabled: boolean;
+    alwaysActive: boolean;
+    priority: number;
     createdAt: number;
     updatedAt: number;
   }[];
