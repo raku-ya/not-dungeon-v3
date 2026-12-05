@@ -11,7 +11,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "@tailwindcss/typography": "^0.5.19",
+    "@tailwindcss/typography": "^0.5.4",
     "@tailwindcss/vite": "^4.1.13",
     "@types/lodash": "^4.17.24",
     "solid-devtools": "^0.34.3",
