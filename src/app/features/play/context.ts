@@ -3,7 +3,7 @@ import { LLMChunk } from "@/services/llm";
 import { Accessor, createContext, Setter, useContext } from "solid-js";
 import { SetStoreFunction, Store } from "solid-js/store";
 
-export type PlayModes = "next" | "retry" | "continue";
+export type PlayModes = "next" | "continue";
 
 interface PlayContext {
   onLog: (entry: ScriptLogEntry) => void;

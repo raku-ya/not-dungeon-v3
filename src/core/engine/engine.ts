@@ -660,31 +660,35 @@ export async function run(
 }
 
 /**
- * Generates a new response as a sibling of the current leaf,
- * without adding a new user message.
- *
- * The current leaf stays in the tree; the new response becomes
- * the active branch (currentLeafId updates via message:add delta).
+ * Retries a selected history entry on a new branch. Retrying a user
+ * entry generates from that existing input; retrying an assistant
+ * entry regenerates its response without adding another user message.
  */
 export async function retry(options: {
+  messageId: string;
   notes?: string;
   onLog?: (entry: ScriptLogEntry) => void;
   onChunk?: (entry: LLMChunk) => void;
 }): Promise<void> {
-  const { notes, onLog, onChunk } = options;
+  const { messageId, onLog, onChunk } = options;
   const story = sessionStore.story;
-  if (!story || !story.currentLeafId) return;
+  if (!story) return;
 
-  const currentLeaf = story.messages.find((m) => m.id === story.currentLeafId);
-  if (!currentLeaf) return;
+  const message = story.messages.find((m) => m.id === messageId);
+  if (!message || message.role === "system") return;
+  const notes =
+    options.notes ??
+    (message.role === "assistant" ? message.steeringNotes : undefined);
+  const parentId =
+    message.role === "user" ? message.id : message.parentId;
 
-  sessionStore.switchBranch(currentLeaf.parentId!);
+  sessionStore.switchBranch(parentId);
 
   await generate({
-    parentId: currentLeaf.parentId,
+    parentId,
     userMsg: null,
     notes,
-    txDescription: `Retry from message ${currentLeaf.parentId}`,
+    txDescription: `Retry from message ${message.id}`,
     onLog,
     onChunk,
   });

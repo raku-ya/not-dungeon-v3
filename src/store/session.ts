@@ -394,23 +394,18 @@ function setGenerating(value: boolean): void {
  * Used when the user clicks a sibling branch (retry).
  * Not a delta operation — branch selection is not undoable.
  */
-function switchBranch(leafId: string): void {
+function switchBranch(leafId: string | null): void {
   setState("story", "currentLeafId", leafId);
   scheduleSave();
 }
 
-function eraseLastMessage(): void {
+function deleteMessage(messageId: string): void {
   const story = sessionStore.story;
-  if (!story || !story.currentLeafId) return;
+  if (!story) return;
 
-  const target = story.messages.find((m) => m.id === story.currentLeafId);
+  const target = story.messages.find((m) => m.id === messageId);
   if (!target) return;
 
-  // Removing a message that still has descendants on other branches (created by
-  // retrying, then erasing back past the branch point) would leave those
-  // descendants with a dangling parentId. Gameplay never notices — it only
-  // walks up from the leaf — but export/import validation rejects the orphan.
-  // So cascade: erase the target and its entire subtree together.
   const childrenByParent = new Map<string, HistoryMessage[]>();
   for (const m of story.messages) {
     if (m.parentId) {
@@ -429,22 +424,23 @@ function eraseLastMessage(): void {
   }
 
   const removedIds = new Set(subtree.map((m) => m.id));
-  // Memories that summarized any erased message are no longer valid; drop them
-  // in the same transaction so they undo/redo together and can't dangle.
   const staleMemories = story.memories.filter((mem) =>
     mem.messageIds.some((id) => removedIds.has(id)),
   );
 
-  sessionStore.beginTransaction("Erase last message");
+  sessionStore.beginTransaction("Delete message");
   for (const mem of staleMemories) {
     sessionStore.enqueue({ type: "memory:remove", memory: unwrap(mem) });
   }
-  // Deepest-first so the target is removed last and currentLeafId lands on the
-  // target's parent (matching the single-message behavior).
   for (const m of subtree.reverse()) {
     sessionStore.enqueue({ type: "message:remove", message: unwrap(m) });
   }
   sessionStore.commit();
+}
+
+function eraseLastMessage(): void {
+  const currentLeafId = sessionStore.story?.currentLeafId;
+  if (currentLeafId) deleteMessage(currentLeafId);
 }
 
 /**
@@ -716,6 +712,7 @@ export const sessionStore = {
   redo,
   switchBranch,
   eraseLastMessage,
+  deleteMessage,
   editMessage,
   editEssentials,
   editScriptState,
