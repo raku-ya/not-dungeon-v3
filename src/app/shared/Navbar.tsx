@@ -2,11 +2,15 @@ import { A, useLocation } from "@solidjs/router";
 import { Box, Flex, Text } from "../components";
 import { FaRegularHome } from "solid-icons/fa";
 import { VsSettingsGear } from "solid-icons/vs";
-import { createEffect, createSignal } from "solid-js";
-import { Settings } from "../features";
+import { createEffect, createSignal, lazy, Show, Suspense } from "solid-js";
+
+const Settings = lazy(() =>
+  import("../features/settings").then((m) => ({ default: m.Settings })),
+);
 
 export default function Navbar() {
   const [isSettingsModalOpen, setSettingsModalOpen] = createSignal(false);
+  const [hasOpenedSettings, setHasOpenedSettings] = createSignal(false);
   const location = useLocation();
 
   // Close the settings modal whenever the route changes (e.g. navigating into
@@ -16,7 +20,11 @@ export default function Navbar() {
     setSettingsModalOpen(false);
   });
   return (
-    <Box position={"sticky"} as={"nav"} class="top-0 z-10 bg-base-100">
+    <Box
+      position={"sticky"}
+      as={"nav"}
+      class="top-0 z-10 shrink-0 bg-base-100"
+    >
       <Flex class="border-b px-4 py-3">
         <Flex class="flex-1 gap-4">
           <A href="/" class="btn btn-ghost btn-xs">
@@ -27,16 +35,21 @@ export default function Navbar() {
           <button
             class="btn btn-ghost btn-xs"
             onClick={() => {
+              setHasOpenedSettings(true);
               setSettingsModalOpen((v) => !v);
             }}
           >
             <Text variant={"h5"}>
               <VsSettingsGear />
             </Text>
-            <Settings
-              open={isSettingsModalOpen}
-              onClose={() => setSettingsModalOpen(false)}
-            />
+            <Show when={hasOpenedSettings()}>
+              <Suspense fallback={null}>
+                <Settings
+                  open={isSettingsModalOpen}
+                  onClose={() => setSettingsModalOpen(false)}
+                />
+              </Suspense>
+            </Show>
           </button>
         </Flex>
       </Flex>

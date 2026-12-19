@@ -1,10 +1,4 @@
-import "./providers/openai";
-import "./providers/anthropic";
-import "./providers/ollama";
-import "./providers/mistral"
-import "./providers/openrouter"
-
-import { get, list } from "./registry";
+import { load, list } from "./registry";
 import type { LLMRequest, LLMChunk, LLMMessage, ScriptStream } from "./types";
 import { LLMErrorCode } from "./types";
 import { LLMError } from "./errors";
@@ -23,12 +17,7 @@ export async function listModels(
   endpoint: string,
   apiKey: string,
 ): Promise<string[]> {
-  let provider;
-  try {
-    provider = get(providerId);
-  } catch (err) {
-    throw new LLMError(LLMErrorCode.UnknownProvider, (err as Error).message);
-  }
+  const provider = await load(providerId);
   return provider.getModels(endpoint, apiKey);
 }
 
@@ -47,11 +36,14 @@ export async function* stream(
 ): AsyncIterable<LLMChunk> {
   let provider;
   try {
-    provider = get(providerId);
+    provider = await load(providerId);
   } catch (err) {
     yield {
       type: "error",
-      code: LLMErrorCode.UnknownProvider,
+      code:
+        err instanceof LLMError
+          ? err.code
+          : LLMErrorCode.NetworkError,
       message: (err as Error).message,
     };
     return;

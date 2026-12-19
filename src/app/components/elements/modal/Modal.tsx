@@ -157,7 +157,7 @@ export function Modal(props: ModalProps) {
             role={rest.role ?? "dialog"}
             aria-modal="true"
             tabIndex={-1}
-            class="fixed inset-0 z-50 m-0 h-full w-full border-none bg-transparent p-0 max-h-none max-w-none"
+            class="fixed inset-0 z-50 m-0 h-[var(--app-height,100dvh)] w-full border-none bg-transparent p-0 max-h-none max-w-none"
             onCancel={() => {
               if (rest.closeOnEsc) triggerClose();
             }}
@@ -184,7 +184,7 @@ export function Modal(props: ModalProps) {
                     placement: rest.placement,
                   }),
                   rest.scrollBehavior === "inside" &&
-                    "max-h-[80vh] overflow-y-auto",
+                    "max-h-[var(--app-height-80,80dvh)] overflow-y-auto",
                   rest.class,
                 )}
                 onClick={(e) => e.stopPropagation()}

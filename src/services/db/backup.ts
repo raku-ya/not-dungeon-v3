@@ -111,6 +111,7 @@ export async function importBackup(
     db.stories,
     db.plugins,
     db.thumbnails,
+    // @ts-ignore
     async () => {
       if (mode === "replace") {
         await Promise.all([

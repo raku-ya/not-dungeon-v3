@@ -45,7 +45,7 @@ export function ScenarioEditor(props: ScenarioEditorProps) {
       }}
     >
       <Flex justify={"center"} class="flex-1 grow gap-0 overflow-x-hidden min-h-0">
-        <Flex direction={"col"} class="w-full max-w-4xl gap-4 p-6">
+        <Flex direction={"col"} class="w-full max-w-4xl gap-4 p-6 min-h-0">
           <Flex align={"center"} justify={"between"} class="border-b py-2">
             <div class="flex items-center gap-4">
               <button class="btn" onClick={() => props.onBack()}>
@@ -66,7 +66,7 @@ export function ScenarioEditor(props: ScenarioEditorProps) {
               <Text class="text-inherit">Save</Text>
             </button>
           </Flex>
-          <div class="w-full h-fit min-h-0">
+          <div class="w-full flex-1 min-h-0 overflow-y-auto">
             <div class="tabs tabs-box">
               <label class="tab">
                 <input type="radio" name="scenario-tab" checked />

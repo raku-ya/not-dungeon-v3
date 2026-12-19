@@ -1,5 +1,5 @@
 import {
-  get as getProvider,
+  getInfo as getProviderInfo,
   list as listProviders,
 } from "@/services/llm/registry";
 import { settingsStore } from "@/store";
@@ -87,7 +87,7 @@ export function APIPanel() {
             <input
               type="text"
               placeholder={
-                getProvider(settingsStore.settings.API.providerId).baseURL
+                getProviderInfo(settingsStore.settings.API.providerId).baseURL
               }
               class="input  w-full"
               value={settingsStore.settings.API.endpoint}

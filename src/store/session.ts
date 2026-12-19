@@ -95,6 +95,7 @@ function scheduleSave(): void {
 }
 
 async function open(story: Story): Promise<void> {
+  _activeMutation = null;
   const now = Date.now();
   await touchStory(story.id);
 
@@ -134,6 +135,7 @@ async function open(story: Story): Promise<void> {
     undoStack: [],
     redoStack: [],
     isGenerating: false,
+    isProcessing: false,
     pendingTransactionId: null,
   };
 
@@ -155,6 +157,7 @@ async function open(story: Story): Promise<void> {
 }
 
 function close(): void {
+  _activeMutation = null;
   if (_saveTimer !== null) {
     clearTimeout(_saveTimer);
     _saveTimer = null;
@@ -162,74 +165,142 @@ function close(): void {
   setState(reconcile({ story: null, session: null }));
 }
 
-function applyDelta(delta: Delta): void {
+function applyDeltaToStory(story: Story, delta: Delta): void {
+  switch (delta.type) {
+    case "message:add":
+      story.messages.push(delta.message);
+      story.currentLeafId = delta.message.id;
+      break;
+    case "message:edit": {
+      const msg = story.messages.find((m) => m.id === delta.messageId);
+      if (msg) {
+        msg.text = delta.next;
+        msg.editedAt = Date.now();
+      }
+      break;
+    }
+    case "message:remove":
+      story.messages = story.messages.filter((m) => m.id !== delta.message.id);
+      if (story.currentLeafId === delta.message.id) {
+        story.currentLeafId = delta.message.parentId;
+      }
+      break;
+    case "memory:add":
+      story.memories.push(delta.memory);
+      break;
+    case "memory:edit": {
+      const mem = story.memories.find((m) => m.id === delta.memoryId);
+      if (mem) {
+        mem.content = delta.next;
+        mem.editedAt = Date.now();
+      }
+      break;
+    }
+    case "memory:remove":
+      story.memories = story.memories.filter((m) => m.id !== delta.memory.id);
+      break;
+    case "storyCard:add":
+      story.storyCards.push(delta.card);
+      break;
+    case "storyCard:edit": {
+      const card = story.storyCards.find((c) => c.id === delta.cardId);
+      if (card) Object.assign(card, delta.next, { updatedAt: Date.now() });
+      break;
+    }
+    case "storyCard:remove":
+      story.storyCards = story.storyCards.filter((c) => c.id !== delta.card.id);
+      break;
+    case "essentials:edit":
+      story.essentials = delta.next;
+      break;
+    case "scriptState:edit":
+      story.scriptState = delta.next;
+      break;
+    default:
+      delta satisfies never;
+  }
+}
+
+function isRemovalDelta(
+  delta: Delta,
+): delta is Extract<
+  Delta,
+  { type: "message:remove" | "memory:remove" | "storyCard:remove" }
+> {
+  return (
+    delta.type === "message:remove" ||
+    delta.type === "memory:remove" ||
+    delta.type === "storyCard:remove"
+  );
+}
+
+function applyRemovalBatch(
+  story: Story,
+  deltas: Extract<
+    Delta,
+    { type: "message:remove" | "memory:remove" | "storyCard:remove" }
+  >[],
+): void {
+  const first = deltas[0];
+  if (!first) return;
+
+  if (first.type === "message:remove") {
+    const removedIds = new Set<string>();
+    for (const delta of deltas) {
+      if (delta.type !== "message:remove") break;
+      removedIds.add(delta.message.id);
+      if (story.currentLeafId === delta.message.id) {
+        story.currentLeafId = delta.message.parentId;
+      }
+    }
+    story.messages = story.messages.filter(
+      (message) => !removedIds.has(message.id),
+    );
+  } else if (first.type === "memory:remove") {
+    const removedIds = new Set(
+      deltas.flatMap((delta) =>
+        delta.type === "memory:remove" ? [delta.memory.id] : [],
+      ),
+    );
+    story.memories = story.memories.filter((memory) => !removedIds.has(memory.id));
+  } else {
+    const removedIds = new Set(
+      deltas.flatMap((delta) =>
+        delta.type === "storyCard:remove" ? [delta.card.id] : [],
+      ),
+    );
+    story.storyCards = story.storyCards.filter((card) => !removedIds.has(card.id));
+  }
+}
+
+function applyDeltas(deltas: Delta[]): void {
   setState(
     "story",
     produce((story) => {
-      if (story) {
-        switch (delta.type) {
-          case "message:add":
-            story.messages.push(delta.message);
-            story.currentLeafId = delta.message.id;
-            break;
-          case "message:edit": {
-            const msg = story.messages.find((m) => m.id === delta.messageId);
-            if (msg) {
-              msg.text = delta.next;
-              msg.editedAt = Date.now();
-            }
-            break;
+      if (!story) return;
+
+      for (let index = 0; index < deltas.length; index++) {
+        const delta = deltas[index];
+        if (isRemovalDelta(delta)) {
+          const batch = [delta];
+          while (
+            index + 1 < deltas.length &&
+            isRemovalDelta(deltas[index + 1]) &&
+            deltas[index + 1].type === delta.type
+          ) {
+            batch.push(deltas[++index] as typeof delta);
           }
-          case "message:remove":
-            story.messages = story.messages.filter(
-              (m) => m.id !== delta.message.id,
-            );
-            if (story.currentLeafId === delta.message.id) {
-              story.currentLeafId = delta.message.parentId;
-            }
-            break;
-          case "memory:add":
-            story.memories.push(delta.memory);
-            break;
-          case "memory:edit": {
-            const mem = story.memories.find((m) => m.id === delta.memoryId);
-            if (mem) {
-              mem.content = delta.next;
-              mem.editedAt = Date.now();
-            }
-            break;
-          }
-          case "memory:remove":
-            story.memories = story.memories.filter(
-              (m) => m.id !== delta.memory.id,
-            );
-            break;
-          case "storyCard:add":
-            story.storyCards.push(delta.card);
-            break;
-          case "storyCard:edit": {
-            const card = story.storyCards.find((c) => c.id === delta.cardId);
-            if (card)
-              Object.assign(card, delta.next, { updatedAt: Date.now() });
-            break;
-          }
-          case "storyCard:remove":
-            story.storyCards = story.storyCards.filter(
-              (c) => c.id !== delta.card.id,
-            );
-            break;
-          case "essentials:edit":
-            story.essentials = delta.next;
-            break;
-          case "scriptState:edit":
-            story.scriptState = delta.next;
-            break;
-          default:
-            delta satisfies never;
+          applyRemovalBatch(story, batch);
+        } else {
+          applyDeltaToStory(story, delta);
         }
       }
     }),
   );
+}
+
+function applyDelta(delta: Delta): void {
+  applyDeltas([delta]);
 }
 
 function invertDelta(delta: Delta): Delta {
@@ -303,6 +374,11 @@ function enqueue(delta: Delta): void {
   applyDelta(delta);
 }
 
+function enqueueMany(deltas: Delta[]): void {
+  _pendingDeltas.push(...deltas);
+  applyDeltas(deltas);
+}
+
 /**
  * Commits the pending transaction onto the undo stack and
  * clears the redo stack. Schedules a DB save.
@@ -338,51 +414,70 @@ function commit(): void {
  * Called when a turn errors out mid-way.
  */
 function rollback(): void {
-  for (const delta of [..._pendingDeltas].reverse()) {
-    applyDelta(invertDelta(delta));
-  }
+  applyDeltas([..._pendingDeltas].reverse().map(invertDelta));
   _pendingDeltas = [];
   _pendingDescription = "";
   setState("session", "pendingTransactionId", null);
 }
 
-function undo(): void {
-  if (!state.session || state.session.undoStack.length === 0) return;
+let _activeMutation: symbol | null = null;
 
-  const transaction = state.session.undoStack.at(-1)!;
-  const reversedDeltas = [...transaction.deltas].reverse().map(invertDelta);
-  for (const delta of reversedDeltas) applyDelta(delta);
+async function runMutation(action: () => void): Promise<void> {
+  if (!state.session || state.session.isGenerating || _activeMutation) return;
 
-  setState(
-    "session",
-    produce((session) => {
-      if (session) {
-        session.undoStack.pop();
-        session.redoStack.push(transaction);
-      }
-    }),
-  );
+  const token = Symbol();
+  _activeMutation = token;
+  setState("session", "isProcessing", true);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-  scheduleSave();
+  try {
+    if (_activeMutation === token && state.session?.isProcessing) action();
+  } finally {
+    if (_activeMutation === token) {
+      _activeMutation = null;
+      if (state.session) setState("session", "isProcessing", false);
+    }
+  }
 }
 
-function redo(): void {
-  if (!state.session || state.session.redoStack.length === 0) return;
+function undo(): Promise<void> {
+  return runMutation(() => {
+    const session = state.session;
+    const transaction = session?.undoStack.at(-1);
+    if (!session || !transaction) return;
 
-  const transaction = state.session.redoStack.at(-1)!;
-  for (const delta of transaction.deltas) applyDelta(delta);
+    applyDeltas([...transaction.deltas].reverse().map(invertDelta));
+    setState(
+      "session",
+      produce((current) => {
+        if (current) {
+          current.undoStack.pop();
+          current.redoStack.push(transaction);
+        }
+      }),
+    );
+    scheduleSave();
+  });
+}
 
-  setState(
-    "session",
-    produce((session) => {
-      if (session) {
-        session.redoStack.pop();
-        session.undoStack.push(transaction);
-      }
-    }),
-  );
+function redo(): Promise<void> {
+  return runMutation(() => {
+    const session = state.session;
+    const transaction = session?.redoStack.at(-1);
+    if (!session || !transaction) return;
 
-  scheduleSave();
+    applyDeltas(transaction.deltas);
+    setState(
+      "session",
+      produce((current) => {
+        if (current) {
+          current.redoStack.pop();
+          current.undoStack.push(transaction);
+        }
+      }),
+    );
+    scheduleSave();
+  });
 }
 
 function setGenerating(value: boolean): void {
@@ -400,6 +495,10 @@ function switchBranch(leafId: string | null): void {
 }
 
 function deleteMessage(messageId: string): void {
+  void runMutation(() => deleteMessageNow(messageId));
+}
+
+function deleteMessageNow(messageId: string): void {
   const story = sessionStore.story;
   if (!story) return;
 
@@ -417,8 +516,8 @@ function deleteMessage(messageId: string): void {
 
   const subtree: HistoryMessage[] = [];
   const queue: HistoryMessage[] = [target];
-  while (queue.length) {
-    const m = queue.shift()!;
+  for (let index = 0; index < queue.length; index++) {
+    const m = queue[index];
     subtree.push(m);
     for (const child of childrenByParent.get(m.id) ?? []) queue.push(child);
   }
@@ -429,12 +528,17 @@ function deleteMessage(messageId: string): void {
   );
 
   sessionStore.beginTransaction("Delete message");
-  for (const mem of staleMemories) {
-    sessionStore.enqueue({ type: "memory:remove", memory: unwrap(mem) });
-  }
-  for (const m of subtree.reverse()) {
-    sessionStore.enqueue({ type: "message:remove", message: unwrap(m) });
-  }
+  enqueueMany([
+    ...staleMemories.map(
+      (memory): Delta => ({ type: "memory:remove", memory: unwrap(memory) }),
+    ),
+    ...subtree.reverse().map(
+      (message): Delta => ({
+        type: "message:remove",
+        message: unwrap(message),
+      }),
+    ),
+  ]);
   sessionStore.commit();
 }
 
@@ -691,6 +795,12 @@ export const sessionStore = {
   },
   get isGenerating() {
     return state.session?.isGenerating ?? false;
+  },
+  get isBusy() {
+    return (
+      state.session?.isGenerating === true ||
+      state.session?.isProcessing === true
+    );
   },
   get canUndo() {
     return (state.session?.undoStack.length ?? 0) > 0;

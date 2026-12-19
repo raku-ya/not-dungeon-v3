@@ -21,6 +21,7 @@ import {
   StoryCardOperations,
 } from "./script_runner";
 import type { HistoryMessage, ThinkingBlock } from "@/core/types/stories";
+import type { ContextMessage } from "@/core/types/hooks";
 import { summarizeHistory } from "./summarizer";
 import { unwrap } from "solid-js/store";
 import { isEqual } from "lodash";
@@ -150,11 +151,12 @@ async function generate(options: {
   const config = configStore.config;
 
   if (!story || !config) return;
-  if (sessionStore.isGenerating) return;
+  if (sessionStore.isBusy) return;
 
   // Load the model's BPE encoding so the (synchronous) context builder and
   // summarizer count real tokens this turn. Idempotent; falls back to chars/4.
   await ensureTokenizer(config.model);
+  if (sessionStore.isBusy) return;
 
   _abortController = new AbortController();
   const { signal } = _abortController;
@@ -218,7 +220,7 @@ async function generate(options: {
    * Runs one hook phase: the scenario/story script first, then each enabled
    * plugin in order (the outer layer). State threads through the shared
    * `hookCtx` via runScript's write-back; each plugin sees its own
-   * `ctx.pluginConfig`. Stops early if a script halts/cancels the turn.
+   * `ctx.pluginConfig`. Stops early if a script halts, cancels, or responds.
    * Errors (incl. ScriptTimeoutError) propagate to the caller.
    */
   const runPhaseWithPlugins = async (
@@ -230,7 +232,11 @@ async function generate(options: {
     await runScript(library, hookScript, hookCtx, scriptRunOptions(phase));
 
     for (const run of pluginRuns) {
-      if (hookCtxs.stopFlag.stopped || hookCtxs.stopFlag.canceled) break;
+      if (
+        hookCtxs.stopFlag.stopped ||
+        hookCtxs.stopFlag.canceled ||
+        (phase !== "output" && hookCtxs.response !== null)
+      ) break;
       const code = run.manifest.hooks[phase];
       if (!code || !code.trim()) continue;
       hookCtx.pluginConfig = run.config;
@@ -323,146 +329,159 @@ async function generate(options: {
       }
     }
 
-    activePath = sessionStore.activePath;
-    activeMemories = sessionStore.activeMemories;
+    let outputEssentials = hookCtxs.input.essentials;
+    let outputScriptState = hookCtxs.input.scriptState;
+    let buildContextSuppressesSummarizer = false;
+    let requestMessages: ContextMessage[] = [];
 
-    // Optional semantic story-card matching (on-device embeddings). Additive to
-    // keyword triggers, computed once and reused for the overflow rebuild below.
-    // Never fatal — on any failure we fall back to keyword-only matching.
-    let semanticMatchIds: Set<string> | undefined;
-    if (settingsStore.settings.Game.semanticStoryCards) {
-      try {
-        const triggerWindow = resolveTriggerWindow(
-          activePath,
-          config.params.contextWindow,
-        );
-        const queryText = triggerWindow.map((m) => m.text).join(" ");
-        semanticMatchIds = await semanticallyMatchCards(
-          story.storyCards,
-          queryText,
-          settingsStore.settings.Game.semanticThreshold,
-        );
-      } catch (err) {
+    if (hookCtxs.response === null) {
+      activePath = sessionStore.activePath;
+      activeMemories = sessionStore.activeMemories;
+
+      // Optional semantic story-card matching (on-device embeddings). Additive to
+      // keyword triggers, computed once and reused for the overflow rebuild below.
+      // Never fatal — on any failure we fall back to keyword-only matching.
+      let semanticMatchIds: Set<string> | undefined;
+      if (settingsStore.settings.Game.semanticStoryCards) {
+        try {
+          const triggerWindow = resolveTriggerWindow(
+            activePath,
+            config.params.contextWindow,
+          );
+          const queryText = triggerWindow.map((m) => m.text).join(" ");
+          semanticMatchIds = await semanticallyMatchCards(
+            story.storyCards,
+            queryText,
+            settingsStore.settings.Game.semanticThreshold,
+          );
+        } catch (err) {
+          onLog?.({
+            level: "warn",
+            args: [
+              `Semantic story-card matching unavailable: ${(err as Error).message}`,
+            ],
+          });
+        }
+      }
+
+      let defaultCtx = buildDefaultContext({
+        activePath,
+        activeMemories,
+        storyCards: story.storyCards,
+        instructions: story.instructions,
+        essentials: hookCtxs.input.essentials,
+        config,
+        storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
+        semanticMatchIds,
+        injectedMessages: hookCtxs.input._injected,
+      });
+
+      if (defaultCtx.hasOverflow) {
         onLog?.({
           level: "warn",
           args: [
-            `Semantic story-card matching unavailable: ${(err as Error).message}`,
+            `Context overflow detected. Triggering emergency summarization to compress history.`,
+          ],
+        });
+
+        const autoMemory = await summarizeHistory();
+        if (autoMemory) {
+          sessionStore.enqueue({
+            type: "memory:add",
+            memory: {
+              ...autoMemory,
+              id: crypto.randomUUID(),
+              createdAt: Date.now(),
+              editedAt: Date.now(),
+            },
+          });
+
+          activeMemories = sessionStore.activeMemories;
+          defaultCtx = buildDefaultContext({
+            activePath,
+            activeMemories,
+            storyCards: story.storyCards,
+            instructions: story.instructions,
+            essentials: hookCtxs.input.essentials,
+            config,
+            storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
+            semanticMatchIds,
+            injectedMessages: hookCtxs.input._injected,
+          });
+        }
+      }
+
+      if (defaultCtx.droppedStoryCardCount > 0) {
+        onLog?.({
+          level: "warn",
+          args: [
+            `${defaultCtx.droppedStoryCardCount} matched story card(s) dropped — over the ${settingsStore.settings.Game.storyCardTokenBudget}-token budget.`,
           ],
         });
       }
-    }
 
-    let defaultCtx = buildDefaultContext({
-      activePath,
-      activeMemories,
-      storyCards: story.storyCards,
-      instructions: story.instructions,
-      essentials: hookCtxs.input.essentials,
-      config,
-      storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
-      semanticMatchIds,
-      injectedMessages: hookCtxs.input._injected,
-    });
+      const buildCtx = hookCtxs.buildContext(
+        getCurrentStateSnapshot(),
+        defaultCtx.messages,
+        defaultCtx.estimatedTokens,
+        defaultCtx.activeStoryCards,
+        hookCtxs.input.essentials,
+        hookCtxs.input.scriptState,
+      );
 
-    if (defaultCtx.hasOverflow) {
-      onLog?.({
-        level: "warn",
-        args: [
-          `Context overflow detected. Triggering emergency summarization to compress history.`,
-        ],
-      });
+      await runPhaseWithPlugins(
+        "buildContext",
+        scriptBundle.library,
+        scriptBundle.buildContext,
+        buildCtx as unknown as Record<string, unknown>,
+      );
 
-      const autoMemory = await summarizeHistory();
-      if (autoMemory) {
+      if (hookCtxs.stopFlag.canceled) {
+        sessionStore.rollback();
+        return;
+      }
+
+      if (buildCtx.essentials !== hookCtxs.input.essentials) {
         sessionStore.enqueue({
-          type: "memory:add",
-          memory: {
-            ...autoMemory,
-            id: crypto.randomUUID(),
-            createdAt: Date.now(),
-            editedAt: Date.now(),
-          },
-        });
-
-        activeMemories = sessionStore.activeMemories;
-        defaultCtx = buildDefaultContext({
-          activePath,
-          activeMemories,
-          storyCards: story.storyCards,
-          instructions: story.instructions,
-          essentials: hookCtxs.input.essentials,
-          config,
-          storyCardBudget: settingsStore.settings.Game.storyCardTokenBudget,
-          semanticMatchIds,
-          injectedMessages: hookCtxs.input._injected,
+          type: "essentials:edit",
+          prev: hookCtxs.input.essentials,
+          next: buildCtx.essentials,
         });
       }
-    }
 
-    if (defaultCtx.droppedStoryCardCount > 0) {
-      onLog?.({
-        level: "warn",
-        args: [
-          `${defaultCtx.droppedStoryCardCount} matched story card(s) dropped — over the ${settingsStore.settings.Game.storyCardTokenBudget}-token budget.`,
-        ],
-      });
-    }
+      if (!isEqual(buildCtx.scriptState, hookCtxs.input.scriptState)) {
+        sessionStore.enqueue({
+          type: "scriptState:edit",
+          prev: hookCtxs.input.scriptState,
+          next: buildCtx.scriptState,
+        });
+      }
 
-    const buildCtx = hookCtxs.buildContext(
-      getCurrentStateSnapshot(),
-      defaultCtx.messages,
-      defaultCtx.estimatedTokens,
-      defaultCtx.activeStoryCards,
-      hookCtxs.input.essentials,
-      hookCtxs.input.scriptState,
-    );
+      resolveMemoryOperations(buildCtx.memoriesOperations);
+      resolveStoryOperations(buildCtx.storyCardOperations);
 
-    await runPhaseWithPlugins(
-      "buildContext",
-      scriptBundle.library,
-      scriptBundle.buildContext,
-      buildCtx as unknown as Record<string, unknown>,
-    );
+      if (hookCtxs.stopFlag.stopped) {
+        sessionStore.commit();
+        return;
+      }
 
-    if (hookCtxs.stopFlag.canceled) {
-      sessionStore.rollback();
-      return;
-    }
+      outputEssentials = buildCtx.essentials;
+      outputScriptState = buildCtx.scriptState;
+      buildContextSuppressesSummarizer =
+        buildCtx.suppressDefaultSummarizer;
+      requestMessages = buildCtx.messages;
 
-    if (buildCtx.essentials !== hookCtxs.input.essentials) {
-      sessionStore.enqueue({
-        type: "essentials:edit",
-        prev: hookCtxs.input.essentials,
-        next: buildCtx.essentials,
-      });
-    }
-
-    if (!isEqual(buildCtx.scriptState, hookCtxs.input.scriptState)) {
-      sessionStore.enqueue({
-        type: "scriptState:edit",
-        prev: hookCtxs.input.scriptState,
-        next: buildCtx.scriptState,
-      });
-    }
-
-    resolveMemoryOperations(buildCtx.memoriesOperations);
-    resolveStoryOperations(buildCtx.storyCardOperations);
-
-    if (hookCtxs.stopFlag.stopped) {
-      sessionStore.commit();
-      return;
-    }
-
-    if (notes && buildCtx.messages && buildCtx.messages.length > 0) {
-      const length = buildCtx.messages.length;
-      const last = buildCtx.messages[length - 1];
-      last.text += `\n\n[SPECIAL NOTES]\n${notes}\n`;
-      buildCtx.messages[length - 1] = last;
+      if (notes && hookCtxs.response === null && buildCtx.messages.length > 0) {
+        const length = buildCtx.messages.length;
+        const last = buildCtx.messages[length - 1];
+        last.text += `\n\n[SPECIAL NOTES]\n${notes}\n`;
+        buildCtx.messages[length - 1] = last;
+      }
     }
 
     const outputStateSnapshot = getCurrentStateSnapshot();
 
-    let accText = "";
+    let accText = hookCtxs.response?.text ?? "";
     let accThinking = "";
     const thinkingBlocks: ThinkingBlock[] = [];
     let currentThinkingId: string | null = null;
@@ -470,32 +489,34 @@ async function generate(options: {
     setStreamingText("");
     setStreamingThinking("");
 
-    for await (const chunk of llmStream(
-      config.providerId,
-      {
-        model: config.model,
-        messages: buildCtx.messages.map((m) => ({
-          role: m.role,
-          content: m.text,
-        })),
-        params: config.params,
-      },
-      config.endpoint,
-      config.apiKey,
-      signal,
-    )) {
-      onChunk?.(chunk);
-      if (chunk.type === "text") {
-        accText += chunk.delta;
-        setStreamingText(accText);
-      } else if (chunk.type === "thinking") {
-        accThinking += chunk.delta;
-        setStreamingThinking(accThinking);
-        if (!currentThinkingId) currentThinkingId = crypto.randomUUID();
-      } else if (chunk.type === "error") {
-        clearStreaming();
-        sessionStore.rollback();
-        throw new Error(`[${chunk.code}] ${chunk.message}`);
+    if (hookCtxs.response === null) {
+      for await (const chunk of llmStream(
+        config.providerId,
+        {
+          model: config.model,
+          messages: requestMessages.map((m) => ({
+            role: m.role,
+            content: m.text,
+          })),
+          params: config.params,
+        },
+        config.endpoint,
+        config.apiKey,
+        signal,
+      )) {
+        onChunk?.(chunk);
+        if (chunk.type === "text") {
+          accText += chunk.delta;
+          setStreamingText(accText);
+        } else if (chunk.type === "thinking") {
+          accThinking += chunk.delta;
+          setStreamingThinking(accThinking);
+          if (!currentThinkingId) currentThinkingId = crypto.randomUUID();
+        } else if (chunk.type === "error") {
+          clearStreaming();
+          sessionStore.rollback();
+          throw new Error(`[${chunk.code}] ${chunk.message}`);
+        }
       }
     }
 
@@ -511,12 +532,11 @@ async function generate(options: {
       outputStateSnapshot,
       accText,
       accText,
-      buildCtx.essentials,
-      buildCtx.scriptState,
+      outputEssentials,
+      outputScriptState,
     );
-    // If the output hook times out, the model response has already streamed,
-    // so we keep that raw output and skip the hook's pending mutations rather
-    // than discarding the whole (already-paid-for) turn.
+    // If the output hook times out, keep the original response and skip the
+    // hook's pending mutations rather than discarding the turn.
     let outputTimedOut = false;
     try {
       await runPhaseWithPlugins(
@@ -545,18 +565,21 @@ async function generate(options: {
       return;
     }
 
-    if (!outputTimedOut && outputCtx.essentials !== buildCtx.essentials) {
+    if (!outputTimedOut && outputCtx.essentials !== outputEssentials) {
       sessionStore.enqueue({
         type: "essentials:edit",
-        prev: buildCtx.essentials,
+        prev: outputEssentials,
         next: outputCtx.essentials,
       });
     }
 
-    if (!outputTimedOut && !isEqual(outputCtx.scriptState, buildCtx.scriptState)) {
+    if (
+      !outputTimedOut &&
+      !isEqual(outputCtx.scriptState, outputScriptState)
+    ) {
       sessionStore.enqueue({
         type: "scriptState:edit",
-        prev: buildCtx.scriptState,
+        prev: outputScriptState,
         next: outputCtx.scriptState,
       });
     }
@@ -589,7 +612,7 @@ async function generate(options: {
     // Any hook may opt out of the end-of-turn summarizer; honor it if any did.
     const suppressSummarizer =
       hookCtxs.input.suppressDefaultSummarizer ||
-      buildCtx.suppressDefaultSummarizer ||
+      buildContextSuppressesSummarizer ||
       outputCtx.suppressDefaultSummarizer;
 
     if (!suppressSummarizer) {

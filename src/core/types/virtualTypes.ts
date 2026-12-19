@@ -138,12 +138,14 @@ interface BaseHookContext {
 export const inputHookContext = `${baseContext}
 interface InputHookContext extends BaseHookContext {
   input: string;
+  respond(text: string): void;
   inject(text: string): void;
 }
 declare const ctx: InputHookContext;` as HookContext;
 
 export const buildContextHookContext = `${baseContext}
 interface BuildContextHookContext extends BaseHookContext {
+  respond(text: string): void;
   messages: {
     id: string | null;
     role: "system" | "user" | "assistant";

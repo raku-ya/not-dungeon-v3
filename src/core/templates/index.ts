@@ -10,7 +10,11 @@ export interface TemplateQuestion {
 const TEMPLATE_REGEX = /\$\{([^}]+)\}/g;
 
 /** Extracts all unique question keys from a single string. */
-function extractFromString(text: string, seen: Set<string>, out: TemplateQuestion[]): void {
+function extractFromString(
+  text: string,
+  seen: Set<string>,
+  out: TemplateQuestion[],
+): void {
   for (const match of text.matchAll(TEMPLATE_REGEX)) {
     const key = match[1].trim();
     if (key && !seen.has(key)) {
@@ -53,7 +57,7 @@ export function extractTemplateQuestions(story: Story): TemplateQuestion[] {
     extractFromString(card.content, seen, questions);
     extractFromString(card.title, seen, questions);
     for (const trigger of card.triggers) {
-      extractFromString(trigger, seen, questions)
+      extractFromString(trigger, seen, questions);
     }
   }
 
@@ -71,7 +75,7 @@ export function extractTemplateQuestions(story: Story): TemplateQuestion[] {
  */
 export function resolveStoryTemplates(
   story: Story,
-  answers: Record<string, string>
+  answers: Record<string, string>,
 ): Story {
   return {
     ...story,
@@ -84,7 +88,7 @@ export function resolveStoryTemplates(
       ...card,
       content: resolveString(card.content, answers),
       title: resolveString(card.title, answers),
-      triggers: card.triggers.map(trigger => resolveString(trigger, answers))
+      triggers: card.triggers.map((trigger) => resolveString(trigger, answers)),
     })),
   };
 }

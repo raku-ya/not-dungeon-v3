@@ -87,7 +87,7 @@ export function EditStoryModal(props: EditStoryModalProps) {
   return (
     <Modal
       open={props.open}
-      class="p-0! h-[80vh] flex flex-col bg-base-200 shadow"
+      class="p-0! h-[var(--app-height-80,80dvh)] flex flex-col bg-base-200 shadow"
       size={"full"}
       onClose={props.onClose}
       closeOnOverlayClick={false}

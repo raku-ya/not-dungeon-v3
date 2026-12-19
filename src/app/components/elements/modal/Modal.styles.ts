@@ -42,7 +42,7 @@ export const modalOverlayVariants = cva(
     "p-8",
     "items-center",
     "justify-center",
-    "max-h-screen"
+    "max-h-[var(--app-height,100dvh)]"
   ],
   {
     variants: {

@@ -135,6 +135,7 @@ export async function runScript(
     kvMemoryData: ctx.kvMemory?.all() || {},
     _injected: ctx._injected || [],
     pluginConfig: ctx.pluginConfig ?? null,
+    phase,
   };
 
   const streamHandlers = new Map<string, AsyncIterator<any>>();
@@ -206,6 +207,9 @@ export async function runScript(
     if (result.messages !== undefined) ctx.messages = result.messages;
     if (result.suppressDefaultSummarizer !== undefined) ctx.suppressDefaultSummarizer = result.suppressDefaultSummarizer;
     if (result._injected !== undefined) (ctx as any)._injected = result._injected;
+    if (result.responded && typeof ctx.respond === "function") {
+      ctx.respond(result.response);
+    }
 
     if (result.memoriesOperations && ctx.memoriesOperations) {
         ctx.memoriesOperations.add.push(...result.memoriesOperations.add);
@@ -327,6 +331,7 @@ export interface HookContexts {
     storyCardOperations: StoryCardOperations,
     memoriesOperations: MemoryOperations;
   };
+  response: { text: string } | null;
   stopFlag: StopFlag;
   logEntries: ScriptLogEntry[];
 }
@@ -347,6 +352,10 @@ export function createHookContexts(params: {
   const { inputText, story, activePath, activeMemories, config, scriptStream } = params;
 
   const stopFlag = makeStopFlag();
+  let response: { text: string } | null = null;
+  const respond = (text: string) => {
+    if (response === null) response = { text };
+  };
   const logEntries: ScriptLogEntry[] = [];
   const logger = makeLogger(logEntries, params.onLog);
 
@@ -456,6 +465,7 @@ export function createHookContexts(params: {
   const inputCtx = {
     ...base,
     input: inputText,
+    respond,
     inject: (text: string) => {
       injectedMessages.push({ id: null, role: "system", text });
     },
@@ -476,6 +486,7 @@ export function createHookContexts(params: {
     scriptState: Record<string, unknown>
   ) => ({
     ...base,
+    respond,
     state: {...base.state, ...state},
     messages,
     estimatedTokens,
@@ -517,6 +528,7 @@ export function createHookContexts(params: {
     input: inputCtx,
     buildContext: buildContextFn,
     output: outputFn,
+    get response() { return response; },
     stopFlag,
     logEntries,
   };

@@ -152,6 +152,12 @@ export interface InputHookContext extends BaseHookContext {
   input: string;
 
   /**
+   * Use `text` as this turn's response and skip context building and the
+   * primary model call. The response still passes through output hooks.
+   */
+  respond(text: string): void;
+
+  /**
    * Injects a system-role message into the request's messages array.
    * The message bypasses normal context composition and is inserted
    * directly after the default system prompt. It is counted in the
@@ -185,6 +191,12 @@ export interface ContextMessage {
  */
 export interface BuildContextHookContext extends BaseHookContext {
   /**
+   * Use `text` as this turn's response and skip the primary model call.
+   * The response still passes through output hooks.
+   */
+  respond(text: string): void;
+
+  /**
    * The messages array that will be sent to the API.
    * Fully mutable — reorder, replace, add, or remove entries.
    */
@@ -207,14 +219,14 @@ export interface BuildContextHookContext extends BaseHookContext {
 
 /**
  * Context available in output.js.
- * Runs after the AI responds, before the message is saved to history.
+ * Runs after the AI or a hook provides a response, before it is saved.
  * Mutations to ctx.output are delta-tracked.
  */
 export interface OutputHookContext extends BaseHookContext {
-  /** The AI's response text. Mutate to change what gets saved. */
+  /** The response text. Mutate to change what gets saved. */
   output: string;
 
-  /** The original unmodified AI response. Read-only. */
+  /** The original unmodified response. Read-only. */
   readonly rawOutput: string;
 
   readonly currentTurnIds: {

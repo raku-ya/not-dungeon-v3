@@ -1,6 +1,6 @@
 import { Modal, Flex, Text, Box } from "@/app/components";
 import { GlobalSettings } from "@/core/types";
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { cn } from "@/utils";
 import { settingsStore } from "@/store";
 import { debounce } from "lodash";
@@ -44,7 +44,7 @@ export function Settings(props: SettingsProps) {
   return (
     <Modal
       open={props.open()}
-      class="p-0! h-[80vh] bg-base-200 shadow rounded-b-xl"
+      class="p-0! h-[var(--app-height-80,80dvh)] bg-base-200 shadow rounded-b-xl"
       size={"full"}
       closeOnEsc
       onClose={props.onClose}
@@ -112,14 +112,11 @@ export function Settings(props: SettingsProps) {
           >
             <GamePanel />
           </div>
-          <div
-            class={cn(
-              "flex-1 flex w-full min-h-0 overflow-y-auto",
-              currentSettingsTab() !== "Scripts" && "hidden",
-            )}
-          >
-            <ScriptsPanel />
-          </div>
+          <Show when={currentSettingsTab() === "Scripts"}>
+            <div class="flex-1 flex w-full min-h-0 overflow-y-auto">
+              <ScriptsPanel />
+            </div>
+          </Show>
           <div
             class={cn(
               "flex-1 flex w-full min-h-0 overflow-y-auto",

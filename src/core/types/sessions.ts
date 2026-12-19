@@ -110,6 +110,8 @@ export interface Session {
   redoStack: DeltaTransaction[];
   /** True while the engine is mid-turn (generating or running hooks). */
   isGenerating: boolean;
+  /** True while a non-generation session mutation is being applied. */
+  isProcessing: boolean;
   /**
    * ID of the transaction currently being assembled by the engine.
    * The engine opens a transaction on send, accumulates deltas,

@@ -182,7 +182,7 @@ export function EditStoryCardModal(props: EditStoryCardModalProps) {
     <Modal
       open={props.open}
       onClose={handleClose}
-      class="p-0! flex flex-col max-h-[85vh] w-full max-w-[min(92vw,42rem)] bg-base-200 border-2 border-base-100 shadow"
+      class="p-0! flex flex-col max-h-[var(--app-height-85,85dvh)] w-full max-w-[min(92vw,42rem)] bg-base-200 border-2 border-base-100 shadow"
       size={"full"}
     >
       <div class="flex flex-col min-h-0 flex-1 overflow-hidden">

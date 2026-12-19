@@ -38,7 +38,7 @@ export function Config(props: SettingsProps) {
   return (
     <Modal
       open={props.open()}
-      class="p-0! h-[80vh] bg-base-200 shadow"
+      class="p-0! h-[var(--app-height-80,80dvh)] bg-base-200 shadow"
       size={"full"}
       onClose={props.onClose}
       closeOnEsc={false}

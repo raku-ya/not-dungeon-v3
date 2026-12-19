@@ -36,6 +36,7 @@ export const DEFAULT_SCRIPT_INPUT = `\
 //   ctx.removeStoryCard()   — delete a story card delta
 //   ctx.ai.stream()         — run a secondary AI call
 //   ctx.inject(text)        — inject a system message into the next request
+//   ctx.respond(text)       — use this response and skip context building / primary AI
 //   ctx.stop(reason?)       — stop the turn early and commit all prior changes
 //   ctx.cancel(reason?)     — cancel the turn entirely
 //   ctx.console             — logger object, visible in the debug panel
@@ -68,6 +69,7 @@ export const DEFAULT_SCRIPT_BUILD_CONTEXT = `\
 //   ctx.editStoryCard()     — edit an existing story card delta
 //   ctx.removeStoryCard()   — delete a story card delta
 //   ctx.ai.stream()         — run a secondary AI call
+//   ctx.respond(text)       — use this response and skip the primary AI call
 //   ctx.stop(reason?)       — stop the turn early and commit all prior changes
 //   ctx.cancel(reason?)     — cancel the turn entirely
 //   ctx.console             — logger object, visible in the debug panel
@@ -78,12 +80,12 @@ export const DEFAULT_SCRIPT_BUILD_CONTEXT = `\
 
 export const DEFAULT_SCRIPT_OUTPUT = `\
 // output.js
-// Runs after the AI responds, before the message is saved to history.
-// Use this to transform the AI's output, manage story cards, update
+// Runs after the AI or a hook provides a response, before it is saved.
+// Use this to transform the response, manage story cards, update
 // memories, or prevent the auto-summarizer from running.
 //
 // Available API:
-//   ctx.output                    — the AI's response text (mutable)
+//   ctx.output                    — the response text (mutable)
 //   ctx.rawOutput                 — the original unmodified response (read-only)
 //   ctx.currentTurnIds            — { user: string | null, assistant: string } (read-only)
 //   ctx.suppressDefaultSummarizer — set to true to skip auto-summarization (mutable)

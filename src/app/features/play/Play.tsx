@@ -104,7 +104,7 @@ export function PlayPage() {
               >
                 <button
                   class="btn btn-soft btn-circle"
-                  disabled={!sessionStore.canUndo || sessionStore.isGenerating}
+                  disabled={!sessionStore.canUndo || sessionStore.isBusy}
                   onClick={() => {
                     sessionStore.undo();
                   }}
@@ -115,7 +115,7 @@ export function PlayPage() {
                 </button>
                 <button
                   class="btn btn-soft btn-circle"
-                  disabled={!sessionStore.canRedo || sessionStore.isGenerating}
+                  disabled={!sessionStore.canRedo || sessionStore.isBusy}
                   onClick={() => {
                     sessionStore.redo();
                   }}

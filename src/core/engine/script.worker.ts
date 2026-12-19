@@ -90,11 +90,14 @@ const runnerApi = {
   async execute(library: string, hookScript: string, ctxData: any, callbacks: SandboxCallbacks) {
     if (!hookScript.trim()) return ctxData;
 
+    const { phase, ...contextData } = ctxData;
     const memoriesOperations = { add: [] as any[], edit: [] as any[], delete: [] as any[] };
     const storyCardOperations = { add: [] as any[], edit: [] as any[], delete: [] as any[] };
+    let responded = false;
+    let response = "";
 
-    const ctx = {
-      ...ctxData,
+    const ctx: Record<string, any> = {
+      ...contextData,
       console: {
         log: (...args: any[]) => callbacks.log(...args),
         warn: (...args: any[]) => callbacks.warn(...args),
@@ -165,6 +168,18 @@ const runnerApi = {
       pluginConfig: Object.freeze(ctxData.pluginConfig ?? {}),
     };
 
+    if (phase !== "output") {
+      ctx.respond = (text: string) => {
+        if (typeof text !== "string") {
+          throw new TypeError("ctx.respond(text) requires a string");
+        }
+        if (!responded) {
+          responded = true;
+          response = text;
+        }
+      };
+    }
+
     // Freeze the capability surfaces so scripts can't swap them out to
     // intercept other hooks' calls. `ctx` itself stays mutable — scripts
     // assign ctx.input / ctx.output / ctx.essentials / etc.
@@ -201,6 +216,8 @@ const runnerApi = {
       kvMemoryData: ctxData.kvMemoryData,
       suppressDefaultSummarizer: ctx.suppressDefaultSummarizer,
       _injected: ctx._injected,
+      responded,
+      response,
       memoriesOperations,
       storyCardOperations
     };

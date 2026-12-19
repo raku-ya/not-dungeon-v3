@@ -48,7 +48,7 @@ player submits input
       │
       ▶  buildContext.js — reshape the exact messages array sent to the model
       │
-   model streams the response
+   model streams the response (unless a hook calls `ctx.respond(...)`)
       │
       ▶  output.js       — rewrite output, manage story cards, update memories
       │
@@ -65,6 +65,10 @@ Notes:
   changes an earlier script made this turn.
 - If a script calls [`ctx.stop()`](#stopping-a-turn) or `ctx.cancel()`, no later
   scripts (or plugins) in the turn run.
+- If an `input.js` or `buildContext.js` hook calls
+  [`ctx.respond(text)`](#responding-without-the-primary-model-call), the
+  remaining scripts in that phase and the primary model call are skipped;
+  `output.js` still runs with that text.
 
 ---
 
@@ -75,9 +79,9 @@ Scripts are organised into four plain-JavaScript "files":
 | File              | Runs                                   | Purpose |
 | ----------------- | -------------------------------------- | ------- |
 | `library.js`      | first, before each hook, same scope    | Shared helpers, constants, state. |
-| `input.js`        | after the player submits, before the AI| Sanitise/transform input, inject context, gate the turn. |
-| `buildContext.js` | after context is assembled, before AI  | Reorder/filter/replace the messages array. |
-| `output.js`       | after the AI responds, before saving   | Transform output, manage story cards/memories. |
+| `input.js`        | after the player submits, before the AI| Sanitise/transform input, inject context, gate or answer the turn. |
+| `buildContext.js` | after context is assembled, before AI  | Reorder/filter/replace messages, or answer the turn. |
+| `output.js`       | after the AI or a hook responds, before saving | Transform output, manage story cards/memories. |
 
 `library.js` is executed in the **same scope** as each hook, so anything you
 declare there is visible to `input.js`, `buildContext.js`, and `output.js`:
@@ -294,6 +298,19 @@ if (ctx.input.toLowerCase() === "look") {
 }
 ```
 
+#### `ctx.respond(text)` — answer without the primary model call
+
+Use this from `input.js` or a plugin's input hook to bypass context building and
+provide the assistant response directly. The input is still saved, output hooks
+still run, and their final text is saved as the assistant message.
+
+```js
+if (ctx.input.startsWith("/roll")) {
+  const roll = Math.floor(Math.random() * 20) + 1;
+  ctx.respond(`You rolled ${roll}.`);
+}
+```
+
 #### `ctx.inject(text)` — add a system message to the request
 
 Queues a **system-role message** that is inserted directly after the default
@@ -311,6 +328,18 @@ ctx.inject("[Reminder: the player is poisoned and loses health each turn.]");
 ---
 
 ### `buildContext.js` only
+
+#### `ctx.respond(text)` — answer without the primary model call
+
+Use this after examining or modifying the assembled context to provide the
+assistant response directly. The rest of the current phase is skipped, but
+output hooks still run.
+
+```js
+if (ctx.state.messages.length === 0) {
+  ctx.respond("Welcome to the story.");
+}
+```
 
 #### `ctx.messages` — the exact request, mutable
 
@@ -352,16 +381,17 @@ operations above.
 
 ### `output.js` only
 
-#### `ctx.output` — the model's response, mutable
+#### `ctx.output` — the response, mutable
 
 ```js
-// Strip a trailing marker the model sometimes emits.
+// Strip a trailing marker the response sometimes contains.
 ctx.output = ctx.output.replace(/\s*\[END\]\s*$/, "");
 ```
 
 #### `ctx.rawOutput` — read-only original
 
-The unmodified model response, even after you change `ctx.output`.
+The unmodified response supplied by the model or `ctx.respond(...)`, even after
+you change `ctx.output`.
 
 #### `ctx.currentTurnIds.assistant`
 
@@ -448,6 +478,15 @@ what happens to the changes already enqueued this turn:
 | ----------------- | ---------------------- | ---------- | ------------- |
 | `ctx.stop(reason?)`   | **Committed**          | Skipped (if not yet made) | No |
 | `ctx.cancel(reason?)` | **Discarded (rolled back)** | Skipped | No |
+
+### Responding without the primary model call
+
+`ctx.respond(text)` is different: it skips the primary model call and saves
+`text` (after output hooks) as the assistant message. It is available only in
+`input.js` and `buildContext.js`. Calling it skips the remaining scripts in that
+phase after the current hook completes, but does not skip `output.js`. The first
+call to `respond` wins. It does not prevent output hooks or the automatic
+summarizer from making their own model calls.
 
 Use `stop()` when you've done meaningful work you want to keep (e.g. updated
 memory, injected a note) but want to end the turn without an AI response. Use

@@ -53,7 +53,7 @@ export function ActionRow() {
             : "",
         )}
         onClick={() => setCurrentMode("next")}
-        disabled={sessionStore.isGenerating}
+        disabled={sessionStore.isBusy}
       >
         <Text>
           <FiPlay />
@@ -73,7 +73,7 @@ export function ActionRow() {
             : "",
         )}
         onClick={() => setCurrentMode("continue")}
-        disabled={sessionStore.isGenerating}
+        disabled={sessionStore.isBusy}
       >
         <Text>
           <FiSkipForward />
@@ -105,7 +105,7 @@ export function ActionRow() {
               target: Element;
             },
           ) => {
-            if (input().trim() !== "" && !sessionStore.isGenerating) {
+            if (input().trim() !== "" && !sessionStore.isBusy) {
               if (e.key === "Enter" && e.ctrlKey) {
                 e.preventDefault();
                 send();
@@ -129,7 +129,10 @@ export function ActionRow() {
       >
         <button
           class="btn btn-primary btn-circle hover:btn-accent flex-none"
-          disabled={currentMode() === "next" && input().trim() === ""}
+          disabled={
+            sessionStore.isBusy ||
+            (currentMode() === "next" && input().trim() === "")
+          }
           onClick={send}
         >
           <Text>

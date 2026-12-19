@@ -1,11 +1,25 @@
 import { Router, Route, Navigate } from "@solidjs/router";
-import { Component } from "solid-js";
-import Home from "./app/routes/home";
+import { Component, lazy } from "solid-js";
 import Layout from "./layout";
-import CreateScenario from "./app/routes/create-scenario";
-import { EditScenario } from "./app/features/edit-scenario";
-import { CreatePlugin, EditPlugin } from "./app/features/plugin-editor";
-import Play from "./app/routes/play";
+
+const Home = lazy(() => import("./app/routes/home"));
+const CreateScenario = lazy(() => import("./app/routes/create-scenario"));
+const EditScenario = lazy(() =>
+  import("./app/features/edit-scenario").then((m) => ({
+    default: m.EditScenario,
+  })),
+);
+const CreatePlugin = lazy(() =>
+  import("./app/features/plugin-editor").then((m) => ({
+    default: m.CreatePlugin,
+  })),
+);
+const EditPlugin = lazy(() =>
+  import("./app/features/plugin-editor").then((m) => ({
+    default: m.EditPlugin,
+  })),
+);
+const Play = lazy(() => import("./app/routes/play"));
 
 const App: Component = () => {
   return (

@@ -51,7 +51,7 @@
 
 html,
 body {
-  height: 100%;
+  overflow-y: hidden;
 }
 
 body {
@@ -124,25 +124,13 @@ body,
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
   position: relative;
 }
 
-main {
-  flex: 1;
-  min-width: 0;
+.app-shell {
+  height: var(--app-height, 100dvh);
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-body,
-#root {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  position: relative;
+  overflow: hidden;
 }
 
 main {

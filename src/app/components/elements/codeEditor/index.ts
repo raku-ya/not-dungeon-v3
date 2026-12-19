@@ -1,4 +1,3 @@
 
-export { CodeEditor } from "./CodeEditor"
-
-export type { CodeEditorProps } from "./CodeEditor.types"
+export { CodeEditor } from "./LazyCodeEditor";
+export type { CodeEditorProps } from "./CodeEditor.types";

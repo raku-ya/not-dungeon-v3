@@ -146,7 +146,7 @@ function HistoryEntry(props: {
   };
 
   const retryMessage = async (notes?: string) => {
-    if (sessionStore.isGenerating) return false;
+    if (sessionStore.isBusy) return false;
     try {
       await retry({
         messageId: props.message.id,
@@ -164,7 +164,7 @@ function HistoryEntry(props: {
   };
 
   const saveSteeringAndRetry = async () => {
-    if (savingSteering() || sessionStore.isGenerating) return;
+    if (savingSteering() || sessionStore.isBusy) return;
     setSavingSteering(true);
     try {
       if (await retryMessage(steeringDraft())) {
@@ -223,7 +223,7 @@ function HistoryEntry(props: {
             </button>
             <button
               class="btn btn-primary"
-              disabled={savingSteering() || sessionStore.isGenerating}
+              disabled={savingSteering() || sessionStore.isBusy}
               onClick={saveSteeringAndRetry}
             >
               <Text>
@@ -344,7 +344,7 @@ function HistoryEntry(props: {
               <button
                 class="btn rounded-l-full btn-ghost join-item px-2 opacity-60 hover:opacity-100"
                 title="Switch to previous branch"
-                disabled={sessionStore.isGenerating || branchIndex() === 0}
+                disabled={sessionStore.isBusy || branchIndex() === 0}
                 onClick={() =>
                   sessionStore.switchBranch(
                     branches()[branchIndex() - 1].leaf.id,
@@ -365,7 +365,7 @@ function HistoryEntry(props: {
                 class="btn rounded-r-full btn-ghost join-item px-2 opacity-70 hover:opacity-100"
                 title="Switch to next branch"
                 disabled={
-                  sessionStore.isGenerating ||
+                  sessionStore.isBusy ||
                   branchIndex() === branches().length - 1
                 }
                 onClick={() =>
@@ -383,7 +383,7 @@ function HistoryEntry(props: {
           <button
             class="btn btn-circle btn-ghost opacity-70 hover:opacity-100"
             title="Edit message"
-            disabled={sessionStore.isGenerating}
+            disabled={sessionStore.isBusy}
             onClick={startEdit}
           >
             <Text class="text-sm">
@@ -407,7 +407,7 @@ function HistoryEntry(props: {
                 <li>
                   <button
                     class="flex gap-2 items-center"
-                    disabled={sessionStore.isGenerating}
+                    disabled={sessionStore.isBusy}
                     onClick={() => retryMessage()}
                   >
                     <Text class="text-sm" color={"muted"}>
@@ -419,7 +419,7 @@ function HistoryEntry(props: {
                 <li>
                   <button
                     class="flex gap-2 items-center"
-                    disabled={sessionStore.isGenerating}
+                    disabled={sessionStore.isBusy}
                     onClick={startSteeringEdit}
                   >
                     <Text class="text-sm" color={"muted"}>
@@ -435,7 +435,7 @@ function HistoryEntry(props: {
             <button
               class="btn btn-circle btn-ghost btn-error"
               title="Delete message and descendants"
-              disabled={sessionStore.isGenerating}
+              disabled={sessionStore.isBusy}
               onClick={() => sessionStore.deleteMessage(props.message.id)}
             >
               <Text class="text-sm">
